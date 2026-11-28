@@ -10,6 +10,7 @@ import os
 final class InputController: IMKInputController {
     private var session: CompositionSession?
     private var directMode = false
+    private var markedTextHost = false
     private var nativeOutput: NativeNotionOutput?
     private var isActiveController = false
     private var feedbackWindow: FeedbackPanel?
@@ -67,13 +68,15 @@ final class InputController: IMKInputController {
     }
 
     @objc private func preferencesChanged() {
-        guard isActiveController, directMode != NativeInputEngine.shared.liveDetectionEnabled,
+        guard isActiveController, directMode != (NativeInputEngine.shared.liveDetectionEnabled && !markedTextHost),
               let client = client() as? any IMKTextInput else { return }
         synchronizeMode(for: client)
     }
 
     private func synchronizeMode(for client: any IMKTextInput) {
-        let direct = NativeInputEngine.shared.liveDetectionEnabled
+        let hostBundleID = client.bundleIdentifier() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        markedTextHost = MarkedTextHost.contains(hostBundleID)
+        let direct = NativeInputEngine.shared.liveDetectionEnabled && !markedTextHost
         if direct != directMode {
             rightCommand.cancel()
             closeFeedback()
@@ -111,7 +114,7 @@ final class InputController: IMKInputController {
         } else {
             prepareSession(for: client)
         }
-        shortcutLogger.notice("Input owner selected; liveDetection=\(direct) clientOwned=\(clientOwner != nil && direct) legacySession=\(self.session != nil)")
+        shortcutLogger.notice("Input owner selected; liveDetection=\(direct) markedTextHost=\(self.markedTextHost) clientOwned=\(clientOwner != nil && direct) legacySession=\(self.session != nil)")
     }
 
     private func prepareSession(for client: any IMKTextInput) {
@@ -122,6 +125,7 @@ final class InputController: IMKInputController {
             previewHostBundleID = client.bundleIdentifier()
             session = CompositionSession(client: client, hostBundleID: previewHostBundleID,
                                          liveDetectionOverride: false,
+                                         committedTextEdits: !markedTextHost,
                                          onPreviewStart: { [weak self] in self?.prepareAlternatePreview() },
                                          onPreview: { [weak self] text in self?.showAlternatePreview(text) })
         }

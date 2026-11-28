@@ -89,6 +89,11 @@ final class CompositionSession {
         liveDetectionOverride ?? CompositionPreviewSettings.liveEnabled(in: previewDefaults)
     }
     private let hostBundleID: String?
+    /// False for hosts without an accessibility text field: committed text can't be selected there.
+    private let committedTextEdits: Bool
+    private var priorWordCorrectionEnabled: Bool {
+        committedTextEdits && PriorWordCorrectionSettings.enabled(in: previewDefaults)
+    }
     private let onPreviewStart: (() -> Void)?
     private let onPreview: ((String?) -> Void)?
     private let onError: ((Error) -> Void)?
@@ -132,6 +137,7 @@ final class CompositionSession {
          previewDefaults: UserDefaults = .standard,
          hostBundleID: String? = nil,
          liveDetectionOverride: Bool? = nil,
+         committedTextEdits: Bool = true,
          selectCommittedText: ((String) async throws -> NSRange)? = nil,
          confirmCommittedText: ((String) async throws -> Int)? = nil,
          forwardHostEvent: ((NSEvent) async throws -> Void)? = nil,
@@ -150,6 +156,7 @@ final class CompositionSession {
         self.entities = RegisteredEntitySettings(defaults: previewDefaults)
         self.liveDetectionOverride = liveDetectionOverride
         self.hostBundleID = hostBundleID
+        self.committedTextEdits = committedTextEdits
         self.selectCommittedText = selectCommittedText ?? { expected in
             try await CommittedTextSelection.select(expected, hostBundleID: hostBundleID)
         }
@@ -184,7 +191,7 @@ final class CompositionSession {
     }
 
     private func handleNow(_ event: NSEvent) -> Bool {
-        if !PriorWordCorrectionSettings.enabled(in: previewDefaults) { reconsideration = nil }
+        if !priorWordCorrectionEnabled { reconsideration = nil }
         if event.modifierFlags.intersection([.command, .control]).isEmpty == false,
            !(123...126).contains(event.keyCode) {
             commitHangul()
@@ -774,7 +781,7 @@ final class CompositionSession {
     /// The decisions the next word needs: one, or one per interpretation of the recent commits.
     private func nextRequests() throws -> (word: Word, requests: [DecisionRequest])? {
         guard let word = nextWord else { return nil }
-        if !PriorWordCorrectionSettings.enabled(in: previewDefaults) { reconsideration = nil }
+        if !priorWordCorrectionEnabled { reconsideration = nil }
         let before = reconsideration.map { String(($0.before + $0.text).suffix(120)) } ?? context
         let decided = try decision(for: word.raw, before: before, separator: word.separator)
         if decided.locksSpelling { reconsideration = nil }
@@ -847,7 +854,7 @@ final class CompositionSession {
     /// The other pure-language reading when the model was unsure between it and its choice,
     /// or when both readings are common words (so/내, go/해).
     private func otherReading(of result: Decided, for word: Word) throws -> String? {
-        guard PriorWordCorrectionSettings.enabled(in: previewDefaults),
+        guard priorWordCorrectionEnabled,
               Self.spaces(word.separator), let language = try language(of: result.text, raw: word.raw) else { return nil }
         let korean = try HangulComposer.compose(word.raw)
         let other = language == .english ? korean : word.raw
@@ -1182,7 +1189,7 @@ final class CompositionSession {
     }
 
     private func pauseInput() throws {
-        guard (PriorWordCorrectionSettings.enabled(in: previewDefaults) || liveDetectionEnabled),
+        guard committedTextEdits, (PriorWordCorrectionSettings.enabled(in: previewDefaults) || liveDetectionEnabled),
               let hostBundleID, CommittedTextSelection.isTrusted else { return }
         try CommittedInputEvents.shared.pause(owner: diagnosticID, hostBundleID: hostBundleID)
     }
