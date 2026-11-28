@@ -14,7 +14,10 @@ final class InputMenuRefresh: NSObject {
     private let logger = Logger(subsystem: "com.yeop.inputmethod.Hannyeong", category: "InputMenu")
     private var previousSource: String?
     private var pending: DispatchWorkItem?
-    private var lastRestart: TimeInterval = 0
+    private var lastRestart: TimeInterval?
+    /// launchd relaunches the agent at most once every 10 seconds, so a second restart
+    /// sooner than that would leave the menu bar without an input menu until then.
+    private let relaunchInterval: TimeInterval = 11
 
     init(sourceID: String) {
         self.sourceID = sourceID
@@ -41,18 +44,25 @@ final class InputMenuRefresh: NSObject {
         let previous = previousSource
         previousSource = current
         guard current == sourceID, let previous, previous != sourceID else { return }
-        pending?.cancel()
         // Secure input restoration and shortcut switches can settle in more than one step.
+        schedule(after: 0.4)
+    }
+
+    private func schedule(after delay: TimeInterval) {
+        pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.restartIfStillSelected() }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func restartIfStillSelected() {
         pending = nil
         guard TypingEngine.currentSourceID == sourceID, !IsSecureEventInputEnabled() else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastRestart >= 2 else { return }
+        if let lastRestart, now - lastRestart < relaunchInterval {
+            schedule(after: relaunchInterval - (now - lastRestart))
+            return
+        }
         let agents = Self.agentPIDs()
         guard !agents.isEmpty else {
             logger.notice("Input menu agent is not running; nothing to refresh")
