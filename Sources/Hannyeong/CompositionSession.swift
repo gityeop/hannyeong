@@ -89,6 +89,12 @@ final class CompositionSession {
         liveDetectionOverride ?? CompositionPreviewSettings.liveEnabled(in: previewDefaults)
     }
     private let hostBundleID: String?
+    /// False for hosts without an accessibility text field: committed text can't be selected
+    /// or replaced there, so only the word still being composed can change.
+    private let committedTextEdits: Bool
+    private var priorWordCorrectionEnabled: Bool {
+        committedTextEdits && PriorWordCorrectionSettings.enabled(in: previewDefaults)
+    }
     private let onPreviewStart: (() -> Void)?
     private let onPreview: ((String?) -> Void)?
     private let onError: ((Error) -> Void)?
@@ -114,6 +120,7 @@ final class CompositionSession {
     private let forwardHostEvent: (NSEvent) async throws -> Void
     private let usesTerminalKeyReplacement: () async throws -> Bool
     private let nativeTerminalClient: Bool
+    private let postHostBackspaces: (Int) -> Void
     private let prepareNativeTerminalEdit: (String) async throws -> NativeTerminalOwnership.Edit
     private var inputGeneration = 0
     private var rewriteTask: Task<Void, Never>?
@@ -132,11 +139,13 @@ final class CompositionSession {
          previewDefaults: UserDefaults = .standard,
          hostBundleID: String? = nil,
          liveDetectionOverride: Bool? = nil,
+         committedTextEdits: Bool = true,
          selectCommittedText: ((String) async throws -> NSRange)? = nil,
          confirmCommittedText: ((String) async throws -> Int)? = nil,
          forwardHostEvent: ((NSEvent) async throws -> Void)? = nil,
          usesTerminalKeyReplacement: (() async throws -> Bool)? = nil,
          nativeTerminalClient: Bool? = nil,
+         postHostBackspaces: ((Int) -> Void)? = nil,
          prepareNativeTerminalEdit: ((String) async throws -> NativeTerminalOwnership.Edit)? = nil,
          onPreviewStart: (() -> Void)? = nil,
          onPreview: ((String?) -> Void)? = nil,
@@ -150,6 +159,7 @@ final class CompositionSession {
         self.entities = RegisteredEntitySettings(defaults: previewDefaults)
         self.liveDetectionOverride = liveDetectionOverride
         self.hostBundleID = hostBundleID
+        self.committedTextEdits = committedTextEdits
         self.selectCommittedText = selectCommittedText ?? { expected in
             try await CommittedTextSelection.select(expected, hostBundleID: hostBundleID)
         }
@@ -163,6 +173,10 @@ final class CompositionSession {
             try await TerminalInputReplacement.applies(hostBundleID: hostBundleID)
         }
         self.nativeTerminalClient = nativeTerminalClient ?? (hostBundleID == "com.apple.Terminal")
+        self.postHostBackspaces = postHostBackspaces ?? { count in
+            // Post after IMK returns so the host has finished the current key.
+            DispatchQueue.main.async { ReplayedInputEvent.postBackspaces(count) }
+        }
         self.prepareNativeTerminalEdit = prepareNativeTerminalEdit ?? NativeTerminalOwnership.prepare
         self.onPreviewStart = onPreviewStart
         self.onPreview = onPreview
@@ -184,7 +198,11 @@ final class CompositionSession {
     }
 
     private func handleNow(_ event: NSEvent) -> Bool {
-        if !PriorWordCorrectionSettings.enabled(in: previewDefaults) { reconsideration = nil }
+        if !priorWordCorrectionEnabled { reconsideration = nil }
+        if let count = hostDeletionCount(for: event) {
+            postHostBackspaces(count)
+            return true
+        }
         if event.modifierFlags.intersection([.command, .control]).isEmpty == false,
            !(123...126).contains(event.keyCode) {
             commitHangul()
@@ -345,6 +363,11 @@ final class CompositionSession {
             try finishPendingForShortcut(preservePreview: true)
             guard let previous = lastCommit else {
                 logDiagnostic("toggle_no_recent_conversion")
+                return
+            }
+            // Game chat boxes ignore replacementRange and would append the alternate after the word.
+            guard committedTextEdits else {
+                logDiagnostic("toggle_committed_unsupported")
                 return
             }
             logDiagnostic("toggle_target_ready")
@@ -633,6 +656,27 @@ final class CompositionSession {
         return false
     }
 
+    /// Game chat boxes implement only deleteBackward:, so ⌥⌫ and ⌘⌫ do nothing there.
+    /// Emulate them with plain Backspaces once nothing is being composed.
+    private func hostDeletionCount(for event: NSEvent) -> Int? {
+        guard !committedTextEdits, event.keyCode == 51 else { return nil }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard flags == .command || flags == .option else { return nil }
+        if flags == .option, !raw.isEmpty || !words.isEmpty { return nil }
+        commitHangul()
+        let caret = client.selectedRange()
+        guard caret.location != NSNotFound, caret.location > 0, caret.length == 0 else { return nil }
+        // Extra Backspaces at the start of the line are harmless; UTF-16 counts only overshoot.
+        if flags == .command { return caret.location }
+        var text = precedingText()
+        // A game may expose its caret but not its text; fall back to what this session committed.
+        if text.isEmpty, contextSelection == caret { text = context }
+        guard !text.isEmpty else { return nil }
+        let trailingSpaces = text.reversed().prefix { $0.isWhitespace }.count
+        let word = text.dropLast(trailingSpaces).reversed().prefix { !$0.isWhitespace }.count
+        return trailingSpaces + word
+    }
+
     private func deleteWord() -> Bool {
         lastCommit = nil
         feedback = nil
@@ -774,7 +818,7 @@ final class CompositionSession {
     /// The decisions the next word needs: one, or one per interpretation of the recent commits.
     private func nextRequests() throws -> (word: Word, requests: [DecisionRequest])? {
         guard let word = nextWord else { return nil }
-        if !PriorWordCorrectionSettings.enabled(in: previewDefaults) { reconsideration = nil }
+        if !priorWordCorrectionEnabled { reconsideration = nil }
         let before = reconsideration.map { String(($0.before + $0.text).suffix(120)) } ?? context
         let decided = try decision(for: word.raw, before: before, separator: word.separator)
         if decided.locksSpelling { reconsideration = nil }
@@ -847,7 +891,7 @@ final class CompositionSession {
     /// The other pure-language reading when the model was unsure between it and its choice,
     /// or when both readings are common words (so/내, go/해).
     private func otherReading(of result: Decided, for word: Word) throws -> String? {
-        guard PriorWordCorrectionSettings.enabled(in: previewDefaults),
+        guard priorWordCorrectionEnabled,
               Self.spaces(word.separator), let language = try language(of: result.text, raw: word.raw) else { return nil }
         let korean = try HangulComposer.compose(word.raw)
         let other = language == .english ? korean : word.raw
@@ -1182,7 +1226,7 @@ final class CompositionSession {
     }
 
     private func pauseInput() throws {
-        guard (PriorWordCorrectionSettings.enabled(in: previewDefaults) || liveDetectionEnabled),
+        guard committedTextEdits, (PriorWordCorrectionSettings.enabled(in: previewDefaults) || liveDetectionEnabled),
               let hostBundleID, CommittedTextSelection.isTrusted else { return }
         try CommittedInputEvents.shared.pause(owner: diagnosticID, hostBundleID: hostBundleID)
     }
