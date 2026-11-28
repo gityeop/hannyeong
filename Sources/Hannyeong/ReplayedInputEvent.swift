@@ -41,6 +41,21 @@ enum ReplayedInputEvent {
         }
     }
 
+    /// Plain Backspaces for a host that lacks word or line deletion commands. Posting to the
+    /// process keeps the held ⌥/⌘ out of these events.
+    static func postBackspaces(_ count: Int) {
+        guard count > 0, CGPreflightPostEventAccess(),
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let source = CGEventSource(stateID: .privateState) else { return }
+        for _ in 0..<count {
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: down) else { return }
+                event.flags = []
+                event.postToPid(pid)
+            }
+        }
+    }
+
     /// IMK reconstructs NSEvent without the original timestamp or CGEvent identifiers.
     /// Only one host command is forwarded at a time while subsequent events stay buffered.
     static func consume(_ event: NSEvent, hostBundleID: String?) -> Bool {

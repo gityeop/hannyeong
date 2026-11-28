@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Types into a game-style chat box (NSTextInputClient, no accessibility text field) with the
-# installed Hannyeong. Pass --plain to run the same box without the games category (baseline).
+# installed Hannyeong: automatic language, ⌥⌫/⌘⌫ emulation and right ⌘ on committed text.
+# Pass --plain to run the same box without the games category (baseline).
 set -euo pipefail
 TASK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$TASK_ROOT"
 category='<key>LSApplicationCategoryType</key><string>public.app-category.role-playing-games</string>'
 name=GameChatQA
-expected="안녕 hello "
-if [[ "${1:-}" == "--plain" ]]; then category=""; name=PlainChatQA; expected="${2:-안녕 hello }"; fi
+args=()
+if [[ "${1:-}" == "--plain" ]]; then category=""; name=PlainChatQA; args=("${2:-안녕 hello }"); fi
 TASK_APP="$TASK_ROOT/.build/marked-text-host-qa/$name.app"
 mkdir -p "$TASK_APP/Contents/MacOS"
 cat > "$TASK_APP/Contents/Info.plist" <<PLIST
@@ -23,4 +24,4 @@ $category
 </dict></plist>
 PLIST
 xcrun swiftc Tests/NativeSession/MarkedTextHostQA.swift -o "$TASK_APP/Contents/MacOS/$name"
-"$TASK_APP/Contents/MacOS/$name" "$expected"
+"$TASK_APP/Contents/MacOS/$name" ${args[@]+"${args[@]}"}

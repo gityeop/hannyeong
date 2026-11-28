@@ -12,7 +12,11 @@ final class GameChatView: NSView, NSTextInputClient {
     override var acceptsFirstResponder: Bool { true }
     override func isAccessibilityElement() -> Bool { false }
     override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
-    override func doCommand(by selector: Selector) {}
+    // Like League of Legends' chat: Backspace only, no deleteWordBackward: or deleteToBeginningOfLine:.
+    override func doCommand(by selector: Selector) {
+        guard selector == #selector(deleteBackward(_:)), marked.isEmpty, !committed.isEmpty else { return }
+        committed.removeLast()
+    }
 
     private func plain(_ string: Any) -> String {
         (string as? NSAttributedString)?.string ?? string as? String ?? ""
@@ -60,7 +64,7 @@ func currentSource() -> String {
         .takeUnretainedValue() as String
 }
 
-let expected = CommandLine.arguments.dropFirst().first ?? "안녕 hello "
+let plainBaseline = CommandLine.arguments.dropFirst().first
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let window = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 600, height: 120),
@@ -72,28 +76,67 @@ window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 window.makeFirstResponder(view)
 let previous = currentSource()
+let source = CGEventSource(stateID: .hidSystemState)
+
+func press(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)!
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.06)
+    }
+    if code == 49 { Thread.sleep(forTimeInterval: 1.2) }
+}
+
+func type(_ codes: [CGKeyCode]) { codes.forEach { press($0) } }
+
+func tapRightCommand() {
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: 54, keyDown: down)!
+        event.type = .flagsChanged
+        event.flags = down ? CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10) : []
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.08)
+    }
+    // Wait out the double-tap window so each tap is a single toggle.
+    Thread.sleep(forTimeInterval: 0.6)
+}
+
+func text() -> String { DispatchQueue.main.sync { view.committed + view.marked } }
+
+var failures = 0
+func check(_ name: String, _ expected: String) {
+    Thread.sleep(forTimeInterval: 0.5)
+    let actual = text()
+    if actual != expected { failures += 1 }
+    print("\(actual == expected ? "PASS" : "FAIL") \(name): expected=\(expected.debugDescription) actual=\(actual.debugDescription)")
+}
+
+let dkssud: [CGKeyCode] = [2, 40, 1, 1, 32, 2]
+let hello: [CGKeyCode] = [4, 14, 37, 37, 31]
 
 DispatchQueue.global().async {
     Thread.sleep(forTimeInterval: 1.5)
     DispatchQueue.main.sync { select(hannyeong) }
     Thread.sleep(forTimeInterval: 1.0)
-    let source = CGEventSource(stateID: .hidSystemState)
-    // dkssud␠hello␠ on a US key layout
-    let codes: [CGKeyCode] = [2, 40, 1, 1, 32, 2, 49, 4, 14, 37, 37, 31, 49]
-    for code in codes {
-        for down in [true, false] {
-            CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)!.post(tap: .cghidEventTap)
-            Thread.sleep(forTimeInterval: 0.06)
-        }
-        if code == 49 { Thread.sleep(forTimeInterval: 1.2) }
+    type(dkssud + [49] + hello + [49])
+    check("automatic language at Space", plainBaseline ?? "안녕 hello ")
+    if plainBaseline == nil {
+        press(51, .maskAlternate)
+        check("option-Backspace deletes the last word", "안녕 ")
+        type(dkssud)
+        tapRightCommand()
+        check("right Command switches the word being composed", "안녕 dkssud")
+        tapRightCommand()
+        check("right Command leaves committed text unchanged", "안녕 dkssud")
+        press(51, .maskCommand)
+        check("command-Backspace deletes to the line start", "")
     }
-    Thread.sleep(forTimeInterval: 1.0)
     DispatchQueue.main.sync {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
-        let actual = view.committed + view.marked
         select(previous)
-        print("frontmost=\(frontmost) expected=\(expected.debugDescription) actual=\(actual.debugDescription)")
-        exit(frontmost && actual == expected ? 0 : 1)
+        print("frontmost=\(frontmost) failures=\(failures)")
+        exit(frontmost && failures == 0 ? 0 : 1)
     }
 }
 app.run()

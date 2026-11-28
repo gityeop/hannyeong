@@ -30,6 +30,8 @@ final class InputController: IMKInputController {
             self.session?.toggleLanguage()
             self.shortcutLogger.notice("Right Command single tap handled")
         case .correction:
+            // Game chat boxes can't replace committed text, so a correction would append instead.
+            guard !self.markedTextHost else { return }
             self.showFeedback(scope: .always, completePending: true)
             self.shortcutLogger.notice("Right Command double tap handled")
         }
