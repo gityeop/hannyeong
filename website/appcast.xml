@@ -3,6 +3,23 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.26</title>
+            <pubDate>Sun, 29 Nov 2026 01:48:34 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>189</sparkle:version>
+            <sparkle:shortVersionString>0.4.26</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.26</h2>
+<ul>
+<li>리그 오브 레전드 같은 게임 안 채팅창에서 한녕이 영어로만 입력되던 문제를 수정했습니다. 이제 게임 채팅에서도 한글로 조합되고, Space에서 한글·영어를 판별해 확정합니다.</li>
+<li>게임 채팅에서는 ⌥⌫(단어 지우기)와 ⌘⌫(줄 지우기)도 동작합니다.</li>
+<li>게임 채팅창은 이미 확정된 글자를 바꿀 수 없어서, 게임 안에서는 오른쪽 ⌘가 아직 입력 중인 단어만 한글↔영어로 바꾸고 앞 단어 자동 교정은 꺼집니다.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.26/Hannyeong-0.4.26-arm64.zip" length="53513689" type="application/octet-stream" sparkle:edSignature="hzrN+E87l5fg2GA5GGeHM8JOPXXiq2IS0BwqqbjANROo4EleyRI/rIagW6nBH62Mzzods3pJDTu0TR8Pp7INDQ=="/>
+        </item>
+        <item>
             <title>0.4.25</title>
             <pubDate>Sat, 28 Nov 2026 14:06:05 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
