@@ -22,6 +22,44 @@
 	<string>0.4.26</string>
 	<key>CFBundleVersion</key>
 	<string>189</string>
+	<key>ComponentInputModeDict</key>
+	<dict>
+		<key>tsInputModeListKey</key>
+		<dict>
+			<key>com.yeop.inputmethod.Hannyeong.Korean</key>
+			<dict>
+				<key>TISIconIsTemplate</key>
+				<true/>
+				<key>TISInputSourceID</key>
+				<string>com.yeop.inputmethod.Hannyeong.Korean</string>
+				<key>TISIntendedLanguage</key>
+				<string>ko</string>
+				<key>tsInputModeAlternateMenuIconFileKey</key>
+				<string>HannyeongInput-v8Template.tiff</string>
+				<key>tsInputModeCharacterRepertoireKey</key>
+				<array>
+					<string>Hang</string>
+					<string>Latn</string>
+				</array>
+				<key>tsInputModeDefaultStateKey</key>
+				<true/>
+				<key>tsInputModeIsVisibleKey</key>
+				<true/>
+				<key>tsInputModeMenuIconFileKey</key>
+				<string>HannyeongInput-v8Template.tiff</string>
+				<key>tsInputModePaletteIconFileKey</key>
+				<string>HannyeongInput-v8Template.tiff</string>
+				<key>tsInputModePrimaryInScriptKey</key>
+				<true/>
+				<key>tsInputModeScriptKey</key>
+				<string>smKorean</string>
+			</dict>
+		</dict>
+		<key>tsVisibleInputModeOrderedArrayKey</key>
+		<array>
+			<string>com.yeop.inputmethod.Hannyeong.Korean</string>
+		</array>
+	</dict>
 	<key>InputMethodConnectionName</key>
 	<string>com.yeop.inputmethod.Hannyeong_Connection</string>
 	<key>InputMethodServerControllerClass</key>

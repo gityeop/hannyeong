@@ -281,6 +281,16 @@ struct DirectFocus {
     }
 }
 
+/// 한녕 declares one input mode because the macOS input menu lists only input modes and keyboard
+/// layouts; a modeless input method is dropped from the menu and its icon is not redrawn.
+/// The rest of the app keeps using the bundle ID, and only TIS calls see the mode ID.
+public enum HannyeongSourceID {
+    public static let bundle = "com.yeop.inputmethod.Hannyeong"
+    public static let mode = "com.yeop.inputmethod.Hannyeong.Korean"
+    public static func normalized(_ id: String) -> String { id == mode ? bundle : id }
+    public static func selectable(_ id: String) -> String { id == bundle ? mode : id }
+}
+
 enum DirectInputSource {
     static let direct = "com.yeop.inputmethod.HannyeongDirectSource"
     static func initialLanguage(for id: String, defaults: UserDefaults = .standard) throws -> DirectBackfill.Language {
@@ -310,10 +320,10 @@ enum DirectInputSource {
     static func current() -> String {
         let source = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
         let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)!
-        return Unmanaged<CFString>.fromOpaque(value).takeUnretainedValue() as String
+        return HannyeongSourceID.normalized(Unmanaged<CFString>.fromOpaque(value).takeUnretainedValue() as String)
     }
     static func select(_ id: String) throws {
-        let sources = TISCreateInputSourceList([kTISPropertyInputSourceID: id] as CFDictionary, false).takeRetainedValue() as! [TISInputSource]
+        let sources = TISCreateInputSourceList([kTISPropertyInputSourceID: HannyeongSourceID.selectable(id)] as CFDictionary, false).takeRetainedValue() as! [TISInputSource]
         guard let source = sources.first else { throw DirectFailure(detail: "The requested keyboard source is unavailable.") }
         let status = TISSelectInputSource(source)
         guard status == noErr else { throw DirectFailure(detail: "Keyboard source selection failed (\(status)).") }

@@ -139,7 +139,7 @@ final class DirectSecureInputSource: NSObject {
     private static func systemSource() -> String {
         let source = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
         let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)!
-        return Unmanaged<CFString>.fromOpaque(value).takeUnretainedValue() as String
+        return HannyeongSourceID.normalized(Unmanaged<CFString>.fromOpaque(value).takeUnretainedValue() as String)
     }
 
     /// Prefers ABC, then the last used ASCII layout, then any enabled ASCII layout.
@@ -163,7 +163,7 @@ final class DirectSecureInputSource: NSObject {
 
     private static func systemSelect(_ id: String) throws {
         // Disabled or unknown IDs return NULL, not an empty list.
-        guard let sources = TISCreateInputSourceList([kTISPropertyInputSourceID: id] as CFDictionary, false)?
+        guard let sources = TISCreateInputSourceList([kTISPropertyInputSourceID: HannyeongSourceID.selectable(id)] as CFDictionary, false)?
                 .takeRetainedValue() as? [TISInputSource],
               let source = sources.first else {
             throw NSError(domain: "HannyeongDirect.SecureInput", code: -1, userInfo: [NSLocalizedDescriptionKey: "Input source unavailable: \(id)"])

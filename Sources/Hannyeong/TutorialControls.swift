@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Combine
+import HannyeongInputRuntime
 import SwiftUI
 
 @MainActor
@@ -46,7 +47,7 @@ final class TutorialInputSources: NSObject, ObservableObject {
 
     private func selectSource(_ target: Source) throws {
         let sources = TISCreateInputSourceList(nil, false).takeRetainedValue() as! [TISInputSource]
-        guard let source = sources.first(where: { sourceID($0) == target.id }) else {
+        guard let source = sources.first(where: { sourceID($0) == HannyeongSourceID.selectable(target.id) }) else {
             throw NSError(domain: "HannyeongInputSource", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "Input source is not registered: \(target.id)"])
         }
@@ -61,7 +62,7 @@ final class TutorialInputSources: NSObject, ObservableObject {
     @objc private func inputSourceChanged(_ notification: Notification) { refresh() }
 
     private func refresh() {
-        selectedID = sourceID(TISCopyCurrentKeyboardInputSource().takeRetainedValue())
+        selectedID = HannyeongSourceID.normalized(sourceID(TISCopyCurrentKeyboardInputSource().takeRetainedValue()))
     }
 
     private func sourceID(_ source: TISInputSource) -> String {
