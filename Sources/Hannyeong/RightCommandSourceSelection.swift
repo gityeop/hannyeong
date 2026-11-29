@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import HannyeongInputRuntime
 import os
 
 /// IMK only sees keys while 한녕 is selected. From any other source, a lone right Command tap selects 한녕;
@@ -56,8 +57,8 @@ final class RightCommandSourceSelection {
             logger.error("Current input source has no identifier")
             return
         }
-        if Unmanaged<CFString>.fromOpaque(currentID).takeUnretainedValue() as String == sourceID { return }
-        let matches = TISCreateInputSourceList([kTISPropertyInputSourceID: sourceID] as CFDictionary, false)
+        if HannyeongSourceID.normalized(Unmanaged<CFString>.fromOpaque(currentID).takeUnretainedValue() as String) == sourceID { return }
+        let matches = TISCreateInputSourceList([kTISPropertyInputSourceID: HannyeongSourceID.selectable(sourceID)] as CFDictionary, false)
             .takeRetainedValue() as! [TISInputSource]
         guard let source = matches.first else {
             logger.error("Right Command source selection: 한녕 is not enabled")

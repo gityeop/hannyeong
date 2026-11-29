@@ -2,10 +2,12 @@ import AppKit
 import Carbon
 import InputMethodKit
 import HannyeongCore
+import HannyeongInputRuntime
 import os
 
 private let bundleID = "com.yeop.inputmethod.Hannyeong"
 private let sourceID = bundleID
+private let modeID = HannyeongSourceID.mode
 
 private func sourceProperty(_ source: TISInputSource, _ key: CFString) -> String {
     guard let value = TISGetInputSourceProperty(source, key) else { return "" }
@@ -14,6 +16,30 @@ private func sourceProperty(_ source: TISInputSource, _ key: CFString) -> String
 
 private func sources() -> [TISInputSource] {
     TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
+}
+
+private func source(_ id: String) -> TISInputSource? {
+    sources().first { sourceProperty($0, kTISPropertyInputSourceID) == id }
+}
+
+/// Before 0.4.27 한녕 had no input mode, so an update leaves only the bundle source enabled and selected.
+/// Enable the mode and move the selection to it. The input menu list itself is kept by macOS from
+/// System Settings, so this cannot add 한녕 there; the setup guide covers re-adding it.
+@MainActor
+private func migrateToInputMode(_ logger: Logger) {
+    guard let mode = source(modeID) else {
+        logger.error("Input mode is not registered: \(modeID, privacy: .public)")
+        return
+    }
+    if (try? sourceFlag(mode, kTISPropertyInputSourceIsEnabled)) != true {
+        let status = TISEnableInputSource(mode)
+        logger.notice("Input mode enable requested; status=\(status)")
+    }
+    let current = sourceProperty(TISCopyCurrentKeyboardInputSource().takeRetainedValue(), kTISPropertyInputSourceID)
+    if current == sourceID {
+        let status = TISSelectInputSource(mode)
+        logger.notice("Input mode selected after migration; status=\(status)")
+    }
 }
 
 private func sourceFlag(_ source: TISInputSource, _ key: CFString) throws -> Bool {
@@ -38,22 +64,27 @@ private func setupCommand(_ command: String) throws {
         }
         let enabled = TISEnableInputSource(source)
         guard enabled == noErr else { throw SetupError("Input source enable failed: \(enabled)") }
-        print("Registration and enable commands accepted: \(sourceID)")
+        guard let mode = sources().first(where: { sourceProperty($0, kTISPropertyInputSourceID) == modeID }) else {
+            throw SetupError("한녕 input mode was not found after registration.")
+        }
+        let modeEnabled = TISEnableInputSource(mode)
+        guard modeEnabled == noErr else { throw SetupError("Input mode enable failed: \(modeEnabled)") }
+        print("Registration and enable commands accepted: \(sourceID), \(modeID)")
     case "--select-input-source":
-        guard let source = sources().first(where: { sourceProperty($0, kTISPropertyInputSourceID) == sourceID }) else {
+        guard let source = sources().first(where: { sourceProperty($0, kTISPropertyInputSourceID) == modeID }) else {
             throw SetupError("한녕 is not registered.")
         }
         let status = TISSelectInputSource(source)
         guard status == noErr else { throw SetupError("Input source selection failed: \(status)") }
-        print("Selected: \(sourceID)")
+        print("Selected: \(modeID)")
     case "--list-input-sources":
         let current = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
         print("Current: \(sourceProperty(current, kTISPropertyInputSourceID))")
-        for source in sources() where sourceProperty(source, kTISPropertyInputSourceID) == sourceID {
+        for source in sources() where [sourceID, modeID].contains(sourceProperty(source, kTISPropertyInputSourceID)) {
             print("한녕: \(sourceProperty(source, kTISPropertyInputSourceID)) \(sourceProperty(source, kTISPropertyLocalizedName))")
         }
     case "--verify-input-source":
-        let matches = sources().filter { sourceProperty($0, kTISPropertyInputSourceID) == sourceID }
+        let matches = sources().filter { sourceProperty($0, kTISPropertyInputSourceID) == modeID }
         guard matches.count == 1 else {
             throw SetupError("Expected one 한녕 input source, found \(matches.count).")
         }
@@ -64,7 +95,7 @@ private func setupCommand(_ command: String) throws {
         guard try sourceFlag(source, kTISPropertyInputSourceIsSelectCapable) else {
             throw SetupError("한녕 is not selectable.")
         }
-        print("Verified one enabled, selectable input source: \(sourceID)")
+        print("Verified one enabled, selectable input source: \(modeID)")
     default: throw SetupError("Unknown setup command: \(command)")
     }
 }
@@ -80,7 +111,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var server: IMKServer?
     private let secureInputSource = SecureInputSource()
     private let rightCommandSource = RightCommandSourceSelection(sourceID: sourceID)
-    private let inputMenuRefresh = InputMenuRefresh(sourceID: sourceID)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LegacyMigration.run()
@@ -96,9 +126,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         AppSupport.shared.prepareLaunch(arguments: CommandLine.arguments)
+        migrateToInputMode(Logger(subsystem: bundleID, category: "Lifecycle"))
+        InputSourceSetupGuide.shared.showIfNeeded()
         secureInputSource.start()
         rightCommandSource.start()
-        inputMenuRefresh.start()
         AppUpdater.shared.start()
         Logger(subsystem: bundleID, category: "Lifecycle").notice("Input method server started")
     }
@@ -112,7 +143,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         secureInputSource.stop()
         rightCommandSource.stop()
-        inputMenuRefresh.stop()
         NativeInputEngine.shared.close()
     }
 }

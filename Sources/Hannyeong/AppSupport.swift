@@ -18,6 +18,7 @@ final class AppSupport: NSObject {
         installEditingMenu()
         if arguments.contains("--settings") { showSettings() }
         if arguments.contains("--request-accessibility") { CommittedTextSelection.requestAccess() }
+        if arguments.contains("--input-source-guide") { InputSourceSetupGuide.shared.show() }
         prepareLocalModel()
     }
 
