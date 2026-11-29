@@ -95,10 +95,12 @@ private struct InputSourceSetupView: View {
                 Spacer()
                 Button("나중에", action: close)
                     .buttonStyle(SettingsSmallButtonStyle(prominent: false))
+                    .accessibilityLabel("나중에")
                     .focusable(false)
                     .keyboardShortcut(.cancelAction)
                 Button("키보드 설정 열기", action: openKeyboardSettings)
                     .buttonStyle(SettingsSmallButtonStyle(prominent: true))
+                    .accessibilityLabel("키보드 설정 열기")
                     .focusable(false)
             }
         }
