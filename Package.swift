@@ -19,7 +19,7 @@ let package = Package(
         .executableTarget(name: "HannyeongEval", dependencies: ["HannyeongCore"]),
         .executableTarget(name: "Hannyeong", dependencies: ["HannyeongCore", "HannyeongInputRuntime", .product(name: "Sparkle", package: "Sparkle")], linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("InputMethodKit"),
-            .linkedFramework("Carbon"), .linkedFramework("SwiftUI"),
+            .linkedFramework("Carbon"), .linkedFramework("SwiftUI"), .linkedFramework("OpenDirectory"),
             .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
         ]),
         .testTarget(name: "HannyeongCoreTests", dependencies: ["HannyeongCore"]),

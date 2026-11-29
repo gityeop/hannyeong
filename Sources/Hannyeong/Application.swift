@@ -127,6 +127,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         AppSupport.shared.prepareLaunch(arguments: CommandLine.arguments)
         migrateToInputMode(Logger(subsystem: bundleID, category: "Lifecycle"))
+        InputSourceSetupGuide.shared.showIfNeeded()
         secureInputSource.start()
         rightCommandSource.start()
         AppUpdater.shared.start()
