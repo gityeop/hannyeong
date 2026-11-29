@@ -33,7 +33,7 @@ final class InputSourceSetupGuide: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 300),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 380),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "한녕 입력 소스 다시 추가"
         window.titleVisibility = .hidden
@@ -73,41 +73,62 @@ private struct InputSourceSetupView: View {
     @State private var launchFailed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("메뉴 막대에 한녕이 보이도록 다시 추가해 주세요").font(.system(size: 18, weight: .bold))
-            Text("한녕이 새 방식으로 바뀌어서, 입력 소스 목록에서 한 번만 다시 추가하면 메뉴 막대에 한녕 아이콘이 제대로 표시됩니다.")
-                .font(.system(size: 13)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 22) {
+            Text("입력 소스 다시 추가").font(.system(size: 22, weight: .bold))
             SettingsCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("1. 키보드 설정에서 입력 소스의 ‘편집…’을 누릅니다.")
-                    Text("2. 목록에 한녕이 있으면 선택하고 ‘−’로 지웁니다.")
-                    Text("3. ‘+’ → 한국어 → 한녕을 추가합니다.")
+                VStack(spacing: 14) {
+                    row(title: "메뉴 막대에 한녕이 보이도록 한 번만 다시 추가해 주세요",
+                        detail: "한녕이 새 방식으로 바뀌어서, 입력 소스 목록에서 다시 추가해야 메뉴 막대에 한녕 아이콘이 제대로 표시됩니다.")
+                    Divider()
+                    row(title: "1. 입력 소스 편집 열기", detail: "키보드 설정의 텍스트 입력에서 입력 소스 옆 ‘편집…’을 누릅니다.") {
+                        Button("키보드 설정 열기", action: openKeyboardSettings)
+                            .buttonStyle(SettingsSmallButtonStyle(prominent: true))
+                            .accessibilityLabel("키보드 설정 열기")
+                            .focusable(false)
+                    }
+                    Divider()
+                    row(title: "2. 기존 한녕 지우기", detail: "목록에 한녕이 있으면 선택하고 ‘−’를 누릅니다.")
+                    Divider()
+                    row(title: "3. 한녕 다시 추가", detail: "‘+’ → 한국어 → 한녕을 선택하고 ‘추가’를 누릅니다.")
                 }
-                .font(.system(size: 13))
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if launchFailed {
                 Text("키보드 설정을 열지 못했습니다. 시스템 설정 → 키보드에서 열어 주세요.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            HStack(spacing: 12) {
+            HStack {
                 Spacer()
                 Button("나중에", action: close)
-                    .buttonStyle(SettingsSmallButtonStyle(prominent: false))
+                    .buttonStyle(SettingsSmallButtonStyle())
                     .accessibilityLabel("나중에")
                     .focusable(false)
                     .keyboardShortcut(.cancelAction)
-                Button("키보드 설정 열기", action: openKeyboardSettings)
-                    .buttonStyle(SettingsSmallButtonStyle(prominent: true))
-                    .accessibilityLabel("키보드 설정 열기")
-                    .focusable(false)
             }
         }
-        .padding(24)
-        .frame(width: 520)
+        .padding(.horizontal, 22)
+        .padding(.top, 42)
+        .padding(.bottom, 22)
+        .frame(width: 600)
         .background(.regularMaterial)
         .tint(SettingsAppearance.accent)
+    }
+
+    private func row(title: String, detail: String) -> some View {
+        row(title: title, detail: detail) { EmptyView() }
+    }
+
+    /// Same row layout as the General settings pane: medium title, secondary detail, trailing control.
+    private func row<Trailing: View>(title: String, detail: String,
+                                     @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 14, weight: .medium))
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            trailing()
+        }
     }
 
     private func openKeyboardSettings() {
