@@ -23,10 +23,16 @@ private func source(_ id: String) -> TISInputSource? {
 }
 
 /// Before 0.4.27 한녕 had no input mode, so an update leaves only the bundle source enabled and selected.
-/// Enable the mode and move the selection to it. The input menu list itself is kept by macOS from
-/// System Settings, so this cannot add 한녕 there; the setup guide covers re-adding it.
+/// Sparkle replaces the bundle without telling the text input system, which keeps the old modeless
+/// record, so register the bundle again when the mode is unknown. Then enable the mode and move the
+/// selection to it. The input menu list itself is kept by macOS from System Settings, so this cannot
+/// add 한녕 there; the setup guide covers re-adding it.
 @MainActor
 private func migrateToInputMode(_ logger: Logger) {
+    if source(modeID) == nil {
+        let status = TISRegisterInputSource(Bundle.main.bundleURL as CFURL)
+        logger.notice("Input mode missing; bundle registration requested; status=\(status)")
+    }
     guard let mode = source(modeID) else {
         logger.error("Input mode is not registered: \(modeID, privacy: .public)")
         return
