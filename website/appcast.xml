@@ -3,6 +3,21 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.28</title>
+            <pubDate>Mon, 30 Nov 2026 09:59:47 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>191</sparkle:version>
+            <sparkle:shortVersionString>0.4.28</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.28</h2>
+<ul>
+<li>업데이트 후 입력 소스에서 한녕이 빈칸으로 보이고 메뉴 막대 아이콘이 사라지던 문제를 수정했습니다.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.28/Hannyeong-0.4.28-arm64.zip" length="53537913" type="application/octet-stream" sparkle:edSignature="Jqk1ySsOqHQALXbb7tmRrJXOPnJQbCDWEekqDrHtJga+Bbjy0POr/gvPzEOtF6loY1SPpIhOniEgC9K1AbE+Dw=="/>
+        </item>
+        <item>
             <title>0.4.27</title>
             <pubDate>Sun, 29 Nov 2026 21:52:49 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
