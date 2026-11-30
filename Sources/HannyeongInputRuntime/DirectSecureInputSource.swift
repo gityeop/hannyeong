@@ -168,6 +168,7 @@ final class DirectSecureInputSource: NSObject {
               let source = sources.first else {
             throw NSError(domain: "HannyeongDirect.SecureInput", code: -1, userInfo: [NSLocalizedDescriptionKey: "Input source unavailable: \(id)"])
         }
+        HannyeongSourceID.noteOwnSelection()
         let status = TISSelectInputSource(source)
         guard status == noErr else { throw NSError(domain: "HannyeongDirect.SecureInput", code: Int(status)) }
     }

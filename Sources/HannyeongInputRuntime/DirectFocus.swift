@@ -289,6 +289,11 @@ public enum HannyeongSourceID {
     public static let mode = "com.yeop.inputmethod.Hannyeong.Korean"
     public static func normalized(_ id: String) -> String { id == mode ? bundle : id }
     public static func selectable(_ id: String) -> String { id == bundle ? mode : id }
+
+    /// System uptime of 한녕's own last input source selection. InputSourceRestore leaves changes made
+    /// right after it alone, such as the secure input fallback to ABC.
+    public private(set) static var lastOwnSelection: TimeInterval = -.infinity
+    public static func noteOwnSelection() { lastOwnSelection = ProcessInfo.processInfo.systemUptime }
 }
 
 enum DirectInputSource {
@@ -325,6 +330,7 @@ enum DirectInputSource {
     static func select(_ id: String) throws {
         let sources = TISCreateInputSourceList([kTISPropertyInputSourceID: HannyeongSourceID.selectable(id)] as CFDictionary, false).takeRetainedValue() as! [TISInputSource]
         guard let source = sources.first else { throw DirectFailure(detail: "The requested keyboard source is unavailable.") }
+        HannyeongSourceID.noteOwnSelection()
         let status = TISSelectInputSource(source)
         guard status == noErr else { throw DirectFailure(detail: "Keyboard source selection failed (\(status)).") }
     }
