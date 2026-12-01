@@ -17,6 +17,10 @@ private func require(_ condition: Bool, _ message: String) {
                 "An unknown secure input owner was ignored")
         require(SecureInputScope.applies(owner: .regularApp(background), frontmost: nil),
                 "An unknown frontmost app was treated as outside secure input")
+        require(SecureInputScope.applies(owner: .regularApp(background), frontmost: front, focused: background),
+                "A focused panel's secure field in a non-frontmost app was ignored")
+        require(!SecureInputScope.applies(owner: .regularApp(background), frontmost: front, focused: front),
+                "Typing in the frontmost app was blocked by a background app's secure field")
         print("PASS secure input applies only to the frontmost app or unknown/helper owners (pure decision; no keys or text)")
     }
 }
