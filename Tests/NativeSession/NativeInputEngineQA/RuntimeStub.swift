@@ -30,6 +30,7 @@ public struct DirectFailure: Error {
                               replaceNativeText: @escaping (Int, String) throws -> Void,
                               resetNativeText: @escaping (NativeCaretReset) -> Void,
                               advanceNativeText: @escaping (Int) -> Void,
+                              convertSelection: @escaping () -> Bool = { false },
                               failure: @escaping (Error) -> Void) throws -> TypingEngine {
         let engine = TypingEngine(replaceText: replaceNativeText, resetText: resetNativeText,
                                   failure: failure)

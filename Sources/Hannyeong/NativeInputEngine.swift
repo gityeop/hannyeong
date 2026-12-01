@@ -5,6 +5,12 @@ import HannyeongInputRuntime
 import HannyeongCore
 import os
 
+/// Converts the selection in the active input client to the other layout.
+@MainActor
+protocol SelectionConverting: AnyObject {
+    func convertSelection() -> Bool
+}
+
 @MainActor
 final class NativeInputEngine: NSObject {
     static let shared = NativeInputEngine()
@@ -17,7 +23,7 @@ final class NativeInputEngine: NSObject {
     private var savePanel: NativeSheetReplacement?
     private weak var nativeOutput: NativeNotionOutput?
     /// The IMK controller whose client receives a right ⌘ selection conversion.
-    weak var activeController: InputController?
+    weak var activeController: (any SelectionConverting)?
     var liveDetectionEnabled: Bool { CompositionPreviewSettings.liveEnabled(in: .standard) }
 
     func prepare() {
@@ -88,10 +94,7 @@ final class NativeInputEngine: NSObject {
 
     func reset() { engine?.reset() }
 
-    private func convertSelection() -> Bool {
-        guard let client = activeController?.client() as? any IMKTextInput else { return false }
-        return SelectedTextConversion.convert(in: client)
-    }
+    private func convertSelection() -> Bool { activeController?.convertSelection() ?? false }
     func recheckInputTarget() { engine?.recheckInputTarget() }
     func resumeAfterSecureInput() {
         synchronizeSource()

@@ -7,7 +7,7 @@ import os
 
 @MainActor
 @objc(HannyeongInputController)
-final class InputController: IMKInputController {
+final class InputController: IMKInputController, SelectionConverting {
     private var session: CompositionSession?
     private var directMode = false
     private var markedTextHost = false
@@ -53,6 +53,11 @@ final class InputController: IMKInputController {
             name: UserDefaults.didChangeNotification, object: nil)
         synchronizeMode(for: client)
         shortcutLogger.notice("Input controller initialized; id=\(String(describing: ObjectIdentifier(self)), privacy: .public) client=\(String(describing: client.bundleIdentifier()), privacy: .public)")
+    }
+
+    func convertSelection() -> Bool {
+        guard isActiveController, !markedTextHost, let client = client() as? any IMKTextInput else { return false }
+        return SelectedTextConversion.convert(in: client)
     }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
