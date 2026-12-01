@@ -3,6 +3,22 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.29</title>
+            <pubDate>Tue, 01 Dec 2026 22:39:34 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>192</sparkle:version>
+            <sparkle:shortVersionString>0.4.29</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.29</h2>
+<ul>
+<li>글자를 선택하고 오른쪽 ⌘를 누르면 선택한 글자를 한↔영으로 바꿉니다.</li>
+<li>설정 → 통계에서 한녕이 대신 처리한 한영 전환 횟수, 날짜별 활동, 앱별 기록과 아낀 시간을 볼 수 있습니다. 기록은 이 Mac에만 저장되고, 입력한 글자는 저장하지 않습니다.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.29/Hannyeong-0.4.29-arm64.zip" length="53632996" type="application/octet-stream" sparkle:edSignature="fE2/rCzGGp43IUKdJYrDo0dPXOw3ljA7kOYrBQuR7qoS+Ix6vJFiP+0btzriW04wbucM8c2Tu6G08I1AyD5MBw=="/>
+        </item>
+        <item>
             <title>0.4.28</title>
             <pubDate>Mon, 30 Nov 2026 09:59:47 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
