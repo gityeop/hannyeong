@@ -100,7 +100,6 @@ struct StatsSettingsView: View {
                 SettingsCard {
                     ActivityHeatmap(model: model).padding(.vertical, 8)
                 }
-                breakdown
                 topApps
                 Spacer(minLength: 0)
             }
@@ -145,33 +144,6 @@ struct StatsSettingsView: View {
             StatTile(title: "자동 판별 단어", value: "\(total.words.formatted())개")
         }
         .opacity(recordingEnabled ? 1 : 0.45)
-    }
-
-    private var breakdown: some View {
-        let total = model.total
-        var rows: [(String, Int, Double)] = [
-            ("앞 단어 자동 교정", total.priorWordCorrections, UsageCounts.Assumption.priorWordCorrection),
-            ("오른쪽 ⌘ 전환", total.commandToggles, UsageCounts.Assumption.commandToggle),
-            ("교정 후보 선택", total.candidateCorrections, UsageCounts.Assumption.candidateCorrection),
-        ]
-        if total.selectionConversions > 0 {
-            rows.append(("선택 영역 변환", total.selectionConversions, UsageCounts.Assumption.selectionConversion))
-        }
-        return SettingsCard {
-            VStack(spacing: 12) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    if index > 0 { Divider() }
-                    HStack {
-                        Text(row.0).font(.system(size: 14, weight: .medium))
-                        Spacer()
-                        Text("\(row.1.formatted())회").font(.system(size: 14)).monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .help("1회당 " + StatsFormat.seconds(row.2) + " 아낀 것으로 계산")
-                }
-            }
-            .padding(.vertical, 6)
-        }
     }
 
     private var topApps: some View {
