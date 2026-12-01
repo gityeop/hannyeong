@@ -32,6 +32,7 @@ enum SelectedTextConversion {
                 return nil
             }
             client.insertText(result.text, replacementRange: selected)
+            UsageStats.shared.record(.selectionConversion, app: client.bundleIdentifier())
             logger.notice("Selection converted; removedUTF16=\(selected.length) insertedUTF16=\(result.text.utf16.count) korean=\(result.endsInKorean)")
             return result.endsInKorean
         } catch {

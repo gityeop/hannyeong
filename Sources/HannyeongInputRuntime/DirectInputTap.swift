@@ -912,6 +912,9 @@ final class DirectInputTap {
         }
         let previous = session.feedbackTarget.map { $0.text + $0.separator }
         if let edit = try session.toggleLanguage() {
+            #if !DIRECT_INPUT_QA
+            UsageStats.shared.record(.commandToggle, app: UsageStats.frontmostApp)
+            #endif
             if !managesInputSource, let route = textRoute, route.sheet != nil, let routingEvent,
                route.keyboardTargets.contains(routingEvent.getIntegerValueField(.eventTargetUnixProcessID)),
                let replaceNativeSheet, edit.deleteCount > 0 {
@@ -1014,6 +1017,9 @@ final class DirectInputTap {
         case .selection(let target, let projection, _):
             guard feedbackTarget == target, let edit = session.applyFeedback(projection, for: target) else { return }
             try emit(edit, proxy)
+            #if !DIRECT_INPUT_QA
+            UsageStats.shared.record(.candidateCorrection, app: UsageStats.frontmostApp)
+            #endif
             closeFeedback()
             let correct = self.correct
             Task.detached { [weak self] in
@@ -1056,12 +1062,25 @@ final class DirectInputTap {
         guard case .boundary(let result) = text else {
             throw DirectFailure(detail: "The completed-word decision is missing.")
         }
+        let previousText = request.recent?.text
         guard let edit = try session.finish(result, for: request) else { return }
         try emit(edit, proxy)
         #if !DIRECT_INPUT_QA
+        let app = UsageStats.frontmostApp
+        UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil, app: app)
+        if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
+            UsageStats.shared.record(.priorWordCorrection, app: app)
+        }
         let language = session.preferredLanguage.rawValue
         preferencesQueue.async { UserDefaults.standard.set(language, forKey: "direct.preferredLanguage") }
         #endif
         requestDecision()
     }
 }
+
+#if !DIRECT_INPUT_QA
+extension UsageStats {
+    /// The app receiving keys. Only its bundle ID is recorded.
+    static var frontmostApp: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+}
+#endif

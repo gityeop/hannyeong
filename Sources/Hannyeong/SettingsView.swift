@@ -4,11 +4,12 @@ import SwiftUI
 @MainActor
 struct SettingsView: View {
     private enum Section: String, CaseIterable {
-        case general = "일반", corrections = "저장된 교정", information = "정보"
+        case general = "일반", corrections = "저장된 교정", stats = "통계", information = "정보"
         var symbol: String {
             switch self {
             case .general: "gearshape"
             case .corrections: "bookmark"
+            case .stats: "chart.bar.xaxis"
             case .information: "info.circle"
             }
         }
@@ -57,6 +58,7 @@ struct SettingsView: View {
                                                    hasAccessibility: windowActivity.hasAccessibility,
                                                    hasKeyboardAccess: windowActivity.hasKeyboardAccess)
                 case .corrections: CorrectionsSettingsPane(controller: corrections)
+                case .stats: StatsSettingsView()
                 case .information: InformationSettingsView()
                 }
             }

@@ -156,6 +156,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         secureInputSource.stop()
         rightCommandSource.stop()
         NativeInputEngine.shared.close()
+        UsageStats.shared.flush()
     }
 }
 

@@ -89,6 +89,7 @@ final class CompositionSession {
         liveDetectionOverride ?? CompositionPreviewSettings.liveEnabled(in: previewDefaults)
     }
     private let hostBundleID: String?
+    private var statsApp: String? { hostBundleID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     /// False for hosts without an accessibility text field: committed text can't be selected
     /// or replaced there, so only the word still being composed can change.
     private let committedTextEdits: Bool
@@ -370,6 +371,7 @@ final class CompositionSession {
                 // Replace the owned marked text before sending anything to the terminal's PTY.
                 try commitWords([alternate], source: .languageShortcut)
                 lastCommit?.languageAlternative = pending.selected
+                UsageStats.shared.record(.commandToggle, app: statsApp)
                 logDiagnostic("toggle_complete")
                 return
             }
@@ -399,6 +401,7 @@ final class CompositionSession {
             contextSelection = client.selectedRange()
             lastCommit = conversion
             feedback = nil
+            UsageStats.shared.record(.commandToggle, app: statsApp)
             logDiagnostic("toggle_complete")
         } catch {
             logFailure(error, stage: "toggle_failed")
@@ -761,6 +764,7 @@ final class CompositionSession {
         raw = ""
         onPreview?(nil)
         client.insertText(text, replacementRange: target.range)
+        UsageStats.shared.record(.candidateCorrection, app: statsApp)
         context = String((target.before + text).suffix(120))
         lastCommit = Conversion(id: target.conversionID, raw: target.raw, selected: preferred, separator: target.separator,
                                 before: target.before,
@@ -889,6 +893,9 @@ final class CompositionSession {
             }
         } else {
             keep = Self.spaces(word.separator) && recent.decided.count < Backfill.window
+        }
+        if replace, recent.other.dropLast() != recent.decided.dropLast() {
+            UsageStats.shared.record(.priorWordCorrection, app: statsApp)
         }
         try commitWords(replace ? recent.other : [decided.text], replacing: replace ? previous : nil)
         reconsideration = nil
@@ -1057,6 +1064,10 @@ final class CompositionSession {
         }
         lastCommit = Conversion(id: word.id, raw: word.raw, selected: selected.last!, separator: word.separator,
                                 before: before, range: committedRange, source: source)
+        for text in selected {
+            UsageStats.shared.recordWord(korean: UsageStats.isKorean(text), automatic: source == .automaticOrMemory,
+                                         app: statsApp)
+        }
         if committedRange.location == NSNotFound {
             logDiagnostic("commit_complete_without_edit_target")
         }
