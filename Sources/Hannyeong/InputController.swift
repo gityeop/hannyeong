@@ -27,6 +27,10 @@ final class InputController: IMKInputController {
         switch action {
         case .toggleLanguage:
             self.closeFeedback()
+            if self.session?.convertSelection() == true {
+                self.shortcutLogger.notice("Right Command single tap converted the selection")
+                return
+            }
             self.session?.toggleLanguage()
             self.shortcutLogger.notice("Right Command single tap handled")
         case .correction:
@@ -78,6 +82,7 @@ final class InputController: IMKInputController {
     private func synchronizeMode(for client: any IMKTextInput) {
         let hostBundleID = client.bundleIdentifier() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         markedTextHost = MarkedTextHost.contains(hostBundleID)
+        NativeInputEngine.shared.activeController = self
         let direct = NativeInputEngine.shared.liveDetectionEnabled && !markedTextHost
         if direct != directMode {
             rightCommand.cancel()
@@ -233,6 +238,7 @@ final class InputController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         isActiveController = false
+        if NativeInputEngine.shared.activeController === self { NativeInputEngine.shared.activeController = nil }
         if let output = nativeOutput { NativeInputEngine.shared.deactivateNativeOutput(output) }
         if directMode { NativeInputEngine.shared.recheckInputTarget() }
         rightCommand.cancel()
@@ -244,6 +250,7 @@ final class InputController: IMKInputController {
 
     override func inputControllerWillClose() {
         isActiveController = false
+        if NativeInputEngine.shared.activeController === self { NativeInputEngine.shared.activeController = nil }
         if let output = nativeOutput { NativeInputEngine.shared.deactivateNativeOutput(output) }
         NotificationCenter.default.removeObserver(self)
         if directMode { NativeInputEngine.shared.recheckInputTarget() }

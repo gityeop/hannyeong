@@ -31,6 +31,7 @@ final class DirectInputTap {
     private let replaceNativeText: ((Int, String) throws -> Void)?
     private let resetNativeText: (NativeCaretReset) -> Void
     private let advanceNativeText: (Int) -> Void
+    private let convertSelection: () -> Bool
     private let latencyLogger: Logger
     private var lastRoutingState: String?
     private var observedFirstCommand = false
@@ -101,6 +102,7 @@ final class DirectInputTap {
          replaceNativeText: ((Int, String) throws -> Void)? = nil,
          resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
          advanceNativeText: @escaping (Int) -> Void = { _ in },
+         convertSelection: @escaping () -> Bool = { false },
          foreignOpenAIKeyboardTarget: @escaping (pid_t?) -> Void = { _ in },
          initialOpenAIRoute: @escaping (pid_t) throws -> DirectFocus? = { _ in nil },
          invalidateRoute: @escaping () -> Void = {},
@@ -130,6 +132,7 @@ final class DirectInputTap {
         self.replaceNativeText = replaceNativeText
         self.resetNativeText = resetNativeText
         self.advanceNativeText = advanceNativeText
+        self.convertSelection = convertSelection
         self.latencyLogger = Logger(subsystem: sourceID, category: "TypingLatency")
     }
 
@@ -900,6 +903,11 @@ final class DirectInputTap {
         generation += 1
         ready = nil
         lastDecided = nil
+        // Selecting text resets the word, so a selection always means "convert what I selected".
+        if session.raw.isEmpty, convertSelection() {
+            reset()
+            return
+        }
         let previous = session.feedbackTarget.map { $0.text + $0.separator }
         if let edit = try session.toggleLanguage() {
             if !managesInputSource, let route = textRoute, route.sheet != nil, let routingEvent,

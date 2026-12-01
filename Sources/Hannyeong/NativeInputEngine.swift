@@ -16,6 +16,8 @@ final class NativeInputEngine: NSObject {
     private var prepared = false
     private var savePanel: NativeSheetReplacement?
     private weak var nativeOutput: NativeNotionOutput?
+    /// The IMK controller whose client receives a right ⌘ selection conversion.
+    weak var activeController: InputController?
     var liveDetectionEnabled: Bool { CompositionPreviewSettings.liveEnabled(in: .standard) }
 
     func prepare() {
@@ -38,7 +40,8 @@ final class NativeInputEngine: NSObject {
                 }, resetNativeText: { [weak self] reason in
                     self?.nativeOutput?.reset(reason)
                 },
-                advanceNativeText: { [weak self] in self?.nativeOutput?.advance(utf16: $0) }) { [weak self] in self?.report($0) }
+                advanceNativeText: { [weak self] in self?.nativeOutput?.advance(utf16: $0) },
+                convertSelection: { [weak self] in self?.convertSelection() ?? false }) { [weak self] in self?.report($0) }
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(sourceChanged),
                 name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
@@ -84,6 +87,11 @@ final class NativeInputEngine: NSObject {
     }
 
     func reset() { engine?.reset() }
+
+    private func convertSelection() -> Bool {
+        guard let client = activeController?.client() as? any IMKTextInput else { return false }
+        return SelectedTextConversion.convert(in: client)
+    }
     func recheckInputTarget() { engine?.recheckInputTarget() }
     func resumeAfterSecureInput() {
         synchronizeSource()
