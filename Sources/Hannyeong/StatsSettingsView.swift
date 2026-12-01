@@ -90,25 +90,18 @@ struct StatsSettingsView: View {
     @AppStorage(UsageStats.enabledKey) private var recordingEnabled = true
     @State private var confirmReset = false
 
+    private static let assumption = "추정 기준: 자동 전환 1초, 앞 단어 교정 3초, 오른쪽 ⌘ 전환·후보 선택 2초, 선택 영역 변환 3초"
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("통계").font(.system(size: 22, weight: .bold))
-                    Text("한녕이 한영 전환을 얼마나 도왔는지 보여줍니다. 기록은 이 Mac에만 저장됩니다.")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
-                }
+                header
                 summary
                 SettingsCard {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("활동").font(.system(size: 16, weight: .semibold))
-                        ActivityHeatmap(model: model)
-                    }
-                    .padding(.vertical, 6)
+                    ActivityHeatmap(model: model).padding(.vertical, 8)
                 }
                 breakdown
                 topApps
-                privacy
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,65 +110,65 @@ struct StatsSettingsView: View {
         .confirmationDialog("통계 기록을 모두 지울까요?", isPresented: $confirmReset) {
             Button("기록 지우기", role: .destructive) { model.reset() }
             Button("취소", role: .cancel) {}
-        } message: {
-            Text("지운 기록은 되돌릴 수 없습니다.")
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("통계").font(.system(size: 22, weight: .bold))
+                Text("이 Mac에만 저장됩니다.").font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                Toggle("기록 남기기", isOn: $recordingEnabled)
+                Divider()
+                Button("기록 지우기…") { confirmReset = true }
+                    .disabled(model.record.days.isEmpty && model.record.apps.isEmpty)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("통계 옵션")
+            .accessibilityIdentifier("usage-stats-menu")
         }
     }
 
     private var summary: some View {
         let total = model.total
-        let week = model.counts(lastDays: 7)
         return HStack(spacing: 14) {
-            StatTile(title: "아낀 시간 (추정)", value: StatsFormat.duration(total.savedSeconds),
-                     detail: "최근 7일 " + StatsFormat.duration(week.savedSeconds))
-            StatTile(title: "대신 누른 한영키", value: "\(total.autoSwitches.formatted())회",
-                     detail: "최근 7일 \(week.autoSwitches.formatted())회")
-            StatTile(title: "자동 판별한 단어", value: "\(total.words.formatted())개",
-                     detail: "최근 7일 \(week.words.formatted())개")
+            StatTile(title: "아낀 시간", value: StatsFormat.duration(total.savedSeconds))
+                .help(Self.assumption)
+            StatTile(title: "자동 한영 전환", value: "\(total.autoSwitches.formatted())회")
+            StatTile(title: "자동 판별 단어", value: "\(total.words.formatted())개")
         }
+        .opacity(recordingEnabled ? 1 : 0.45)
     }
 
     private var breakdown: some View {
         let total = model.total
-        var rows: [(String, String, Int, Double)] = [
-            ("자동 한영 전환", "단어의 언어가 바뀔 때 한영키를 누르지 않아도 됐어요",
-             total.autoSwitches, UsageCounts.Assumption.autoSwitch),
-            ("앞 단어 자동 교정", "뒤 단어를 보고 이미 친 단어의 언어를 고쳤어요",
-             total.priorWordCorrections, UsageCounts.Assumption.priorWordCorrection),
-            ("오른쪽 ⌘로 바꾸기", "다시 치지 않고 단어를 반대 언어로 바꿨어요",
-             total.commandToggles, UsageCounts.Assumption.commandToggle),
-            ("교정 후보 선택", "오른쪽 ⌘ 두 번으로 후보를 골라 고쳤어요",
-             total.candidateCorrections, UsageCounts.Assumption.candidateCorrection),
+        var rows: [(String, Int, Double)] = [
+            ("앞 단어 자동 교정", total.priorWordCorrections, UsageCounts.Assumption.priorWordCorrection),
+            ("오른쪽 ⌘ 전환", total.commandToggles, UsageCounts.Assumption.commandToggle),
+            ("교정 후보 선택", total.candidateCorrections, UsageCounts.Assumption.candidateCorrection),
         ]
         if total.selectionConversions > 0 {
-            rows.append(("선택 영역 변환", "선택한 글자를 반대 자판으로 바꿨어요",
-                         total.selectionConversions, UsageCounts.Assumption.selectionConversion))
+            rows.append(("선택 영역 변환", total.selectionConversions, UsageCounts.Assumption.selectionConversion))
         }
         return SettingsCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("한녕이 도운 일").font(.system(size: 16, weight: .semibold))
-                    Spacer()
-                    Text("전체 \(total.helps.formatted())회").font(.system(size: 13)).foregroundStyle(.secondary)
-                }
+            VStack(spacing: 12) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.0).font(.system(size: 14, weight: .medium))
-                            Text(row.1).font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
+                    HStack {
+                        Text(row.0).font(.system(size: 14, weight: .medium))
                         Spacer()
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text("\(row.2.formatted())회").font(.system(size: 14, weight: .medium)).monospacedDigit()
-                            Text("1회당 " + StatsFormat.seconds(row.3)).font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
+                        Text("\(row.1.formatted())회").font(.system(size: 14)).monospacedDigit()
+                            .foregroundStyle(.secondary)
                     }
+                    .help("1회당 " + StatsFormat.seconds(row.2) + " 아낀 것으로 계산")
                 }
-                Text("아낀 시간은 추정치입니다. 한영키를 누르고 바뀐 언어를 확인하는 데 1초, 잘못 친 단어를 지우고 다시 치는 데 3초, 오른쪽 ⌘로 직접 고칠 때는 다시 치는 것보다 2초를 아낀다고 보고 계산합니다.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
             }
             .padding(.vertical, 6)
         }
@@ -186,10 +179,9 @@ struct StatsSettingsView: View {
         let maximum = max(apps.first?.counts.helps ?? 1, 1)
         return SettingsCard {
             VStack(alignment: .leading, spacing: 12) {
-                Text("앱별 도움").font(.system(size: 16, weight: .semibold))
+                Text("앱").font(.system(size: 16, weight: .semibold))
                 if apps.isEmpty {
-                    Text("아직 기록이 없습니다. 다른 앱에서 한녕으로 입력하면 여기에 표시됩니다.")
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text("기록 없음").font(.system(size: 13)).foregroundStyle(.secondary)
                 } else {
                     ForEach(apps) { app in
                         HStack(spacing: 12) {
@@ -206,7 +198,7 @@ struct StatsSettingsView: View {
                                 HStack {
                                     Text(app.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
                                     Spacer()
-                                    Text("\(app.counts.helps.formatted())회").font(.system(size: 13)).monospacedDigit()
+                                    Text("\(app.counts.helps.formatted())").font(.system(size: 13)).monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                                 GeometryReader { proxy in
@@ -222,43 +214,11 @@ struct StatsSettingsView: View {
             .padding(.vertical, 6)
         }
     }
-
-    private var privacy: some View {
-        SettingsCard {
-            VStack(spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("사용 기록 남기기").font(.system(size: 14, weight: .medium))
-                        Text("입력한 글자는 저장하지 않습니다. 날짜별 횟수와 앱 이름만 이 Mac에 저장하고 어디에도 보내지 않습니다.")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Toggle("사용 기록 남기기", isOn: $recordingEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .focusable(false)
-                        .accessibilityIdentifier("usage-stats-enabled")
-                }
-                Divider()
-                HStack {
-                    Text("통계 기록 지우기").font(.system(size: 14, weight: .medium))
-                    Spacer()
-                    Button("기록 지우기…") { confirmReset = true }
-                        .buttonStyle(SettingsSmallButtonStyle())
-                        .focusable(false)
-                        .disabled(model.record.days.isEmpty && model.record.apps.isEmpty)
-                }
-            }
-        }
-    }
 }
 
 private struct StatTile: View {
     let title: String
     let value: String
-    let detail: String
 
     var body: some View {
         SettingsCard {
@@ -266,7 +226,6 @@ private struct StatTile: View {
                 Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 Text(value).font(.system(size: 22, weight: .bold)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6)
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
