@@ -7,7 +7,7 @@ import os
 
 @MainActor
 @objc(HannyeongInputController)
-final class InputController: IMKInputController {
+final class InputController: IMKInputController, SelectionConverting {
     private var session: CompositionSession?
     private var directMode = false
     private var markedTextHost = false
@@ -27,6 +27,10 @@ final class InputController: IMKInputController {
         switch action {
         case .toggleLanguage:
             self.closeFeedback()
+            if self.session?.convertSelection() == true {
+                self.shortcutLogger.notice("Right Command single tap converted the selection")
+                return
+            }
             self.session?.toggleLanguage()
             self.shortcutLogger.notice("Right Command single tap handled")
         case .correction:
@@ -49,6 +53,11 @@ final class InputController: IMKInputController {
             name: UserDefaults.didChangeNotification, object: nil)
         synchronizeMode(for: client)
         shortcutLogger.notice("Input controller initialized; id=\(String(describing: ObjectIdentifier(self)), privacy: .public) client=\(String(describing: client.bundleIdentifier()), privacy: .public)")
+    }
+
+    func convertSelection() -> Bool? {
+        guard isActiveController, !markedTextHost, let client = client() as? any IMKTextInput else { return nil }
+        return SelectedTextConversion.convert(in: client)
     }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -78,6 +87,7 @@ final class InputController: IMKInputController {
     private func synchronizeMode(for client: any IMKTextInput) {
         let hostBundleID = client.bundleIdentifier() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         markedTextHost = MarkedTextHost.contains(hostBundleID)
+        NativeInputEngine.shared.activeController = self
         let direct = NativeInputEngine.shared.liveDetectionEnabled && !markedTextHost
         if direct != directMode {
             rightCommand.cancel()
@@ -233,6 +243,7 @@ final class InputController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         isActiveController = false
+        if NativeInputEngine.shared.activeController === self { NativeInputEngine.shared.activeController = nil }
         if let output = nativeOutput { NativeInputEngine.shared.deactivateNativeOutput(output) }
         if directMode { NativeInputEngine.shared.recheckInputTarget() }
         rightCommand.cancel()
@@ -244,6 +255,7 @@ final class InputController: IMKInputController {
 
     override func inputControllerWillClose() {
         isActiveController = false
+        if NativeInputEngine.shared.activeController === self { NativeInputEngine.shared.activeController = nil }
         if let output = nativeOutput { NativeInputEngine.shared.deactivateNativeOutput(output) }
         NotificationCenter.default.removeObserver(self)
         if directMode { NativeInputEngine.shared.recheckInputTarget() }

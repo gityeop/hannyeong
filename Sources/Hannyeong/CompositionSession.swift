@@ -278,6 +278,19 @@ final class CompositionSession {
         if !rawText.isEmpty { commitHangul() }
     }
 
+    /// A selection conversion may only replace text while nothing is composing.
+    func convertSelection() -> Bool {
+        guard committedTextEdits, rawText.isEmpty, !hasPendingRewrite,
+              SelectedTextConversion.convert(in: client) != nil else { return false }
+        // The replaced selection is not this session's commit; never reverse or correct it later.
+        lastCommit = nil
+        feedback = nil
+        reconsideration = nil
+        contextSelection = nil
+        logDiagnostic("selection_converted")
+        return true
+    }
+
     func belongsTo(_ client: any IMKTextInput) -> Bool {
         (self.client as AnyObject) === (client as AnyObject)
     }
