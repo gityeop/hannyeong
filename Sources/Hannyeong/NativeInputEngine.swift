@@ -5,6 +5,13 @@ import HannyeongInputRuntime
 import HannyeongCore
 import os
 
+/// Converts the selection in the active input client to the other layout.
+/// Returns nil when nothing converted, otherwise whether the caret now follows Korean text.
+@MainActor
+protocol SelectionConverting: AnyObject {
+    func convertSelection() -> Bool?
+}
+
 @MainActor
 final class NativeInputEngine: NSObject {
     static let shared = NativeInputEngine()
@@ -16,6 +23,8 @@ final class NativeInputEngine: NSObject {
     private var prepared = false
     private var savePanel: NativeSheetReplacement?
     private weak var nativeOutput: NativeNotionOutput?
+    /// The IMK controller whose client receives a right ⌘ selection conversion.
+    weak var activeController: (any SelectionConverting)?
     var liveDetectionEnabled: Bool { CompositionPreviewSettings.liveEnabled(in: .standard) }
 
     func prepare() {
@@ -38,7 +47,8 @@ final class NativeInputEngine: NSObject {
                 }, resetNativeText: { [weak self] reason in
                     self?.nativeOutput?.reset(reason)
                 },
-                advanceNativeText: { [weak self] in self?.nativeOutput?.advance(utf16: $0) }) { [weak self] in self?.report($0) }
+                advanceNativeText: { [weak self] in self?.nativeOutput?.advance(utf16: $0) },
+                convertSelection: { [weak self] in self?.convertSelection() }) { [weak self] in self?.report($0) }
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(sourceChanged),
                 name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
@@ -84,6 +94,8 @@ final class NativeInputEngine: NSObject {
     }
 
     func reset() { engine?.reset() }
+
+    private func convertSelection() -> Bool? { activeController?.convertSelection() }
     func recheckInputTarget() { engine?.recheckInputTarget() }
     func resumeAfterSecureInput() {
         synchronizeSource()
