@@ -44,7 +44,7 @@ open "$HOME/Library/Input Methods/Hannyeong.app" --args --settings
 - **교정과 개인 학습은 로컬에만 저장합니다.** 교정 기록과 개인 보정값은 `~/Library/Application Support/Hannyeong/`에 저장하고 어디에도 전송하지 않습니다. 이 폴더를 지우면 모두 초기화됩니다.
 - **진단 로그에는 입력 내용을 남기지 않습니다.**
 - **사용 데이터를 수집하지 않습니다.** 분석 도구나 원격 수집 기능이 없습니다.
-- **통계는 이 Mac에만 남습니다.** 설정 → 통계의 기록은 날짜별·앱별 횟수(자동 전환, 앞 단어 교정, 오른쪽 ⌘ 전환·교정)만 `~/Library/Application Support/Hannyeong/usage-stats.json`에 저장합니다. 입력한 글자는 저장하지 않으며, 같은 화면에서 기록을 끄거나 지울 수 있습니다.
+- **통계는 이 Mac에만 남습니다.** 설정 → 통계의 기록은 날짜별·앱별 횟수(자동 전환, 앞 단어 교정, 오른쪽 ⌘ 전환·교정, 선택 영역 변환)만 `~/Library/Application Support/Hannyeong/usage-stats.json`에 저장합니다. 입력한 글자는 저장하지 않으며, 같은 화면에서 기록을 끄거나 지울 수 있습니다.
 
 ## 포함된 오픈소스
 
