@@ -31,7 +31,7 @@ final class DirectInputTap {
     private let replaceNativeText: ((Int, String) throws -> Void)?
     private let resetNativeText: (NativeCaretReset) -> Void
     private let advanceNativeText: (Int) -> Void
-    private let convertSelection: () -> Bool
+    private let convertSelection: () -> Bool?
     private let latencyLogger: Logger
     private var lastRoutingState: String?
     private var observedFirstCommand = false
@@ -102,7 +102,7 @@ final class DirectInputTap {
          replaceNativeText: ((Int, String) throws -> Void)? = nil,
          resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
          advanceNativeText: @escaping (Int) -> Void = { _ in },
-         convertSelection: @escaping () -> Bool = { false },
+         convertSelection: @escaping () -> Bool? = { nil },
          foreignOpenAIKeyboardTarget: @escaping (pid_t?) -> Void = { _ in },
          initialOpenAIRoute: @escaping (pid_t) throws -> DirectFocus? = { _ in nil },
          invalidateRoute: @escaping () -> Void = {},
@@ -903,9 +903,11 @@ final class DirectInputTap {
         generation += 1
         ready = nil
         lastDecided = nil
-        // Selecting text resets the word, so a selection always means "convert what I selected".
-        if session.raw.isEmpty, convertSelection() {
+        // Selecting text resets the word, so a selection means "convert what I selected".
+        if session.raw.isEmpty, let korean = convertSelection() {
             reset()
+            // The next word starts in the language the selection was converted to.
+            session.setInitialLanguage(korean ? .korean : .english)
             return
         }
         let previous = session.feedbackTarget.map { $0.text + $0.separator }

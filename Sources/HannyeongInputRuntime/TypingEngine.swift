@@ -37,7 +37,7 @@ public final class TypingEngine {
                               replaceNativeText: ((Int, String) throws -> Void)? = nil,
                               resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
                               advanceNativeText: @escaping (Int) -> Void = { _ in },
-                              convertSelection: @escaping () -> Bool = { false },
+                              convertSelection: @escaping () -> Bool? = { nil },
                               failure: @escaping (Error) -> Void) throws -> TypingEngine {
         try TypingEngine(runtime: DirectRuntime(client: client, frequencies: frequencies, correctionsURL: correctionsURL, memory: memory),
                          sourceID: "com.yeop.inputmethod.Hannyeong", native: true, changed: { _ in }, failure: failure,
@@ -52,7 +52,7 @@ public final class TypingEngine {
                  replaceNativeText: ((Int, String) throws -> Void)? = nil,
                  resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
                  advanceNativeText: @escaping (Int) -> Void = { _ in },
-                 convertSelection: @escaping () -> Bool = { false }) throws {
+                 convertSelection: @escaping () -> Bool? = { nil }) throws {
         self.runtime = runtime
         input = try DirectInputTap(decide: { try await runtime.decide($0) }, changed: changed, failure: failure,
             showFeedback: { [weak self] candidates, bounds in

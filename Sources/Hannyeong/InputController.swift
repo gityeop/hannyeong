@@ -55,8 +55,8 @@ final class InputController: IMKInputController, SelectionConverting {
         shortcutLogger.notice("Input controller initialized; id=\(String(describing: ObjectIdentifier(self)), privacy: .public) client=\(String(describing: client.bundleIdentifier()), privacy: .public)")
     }
 
-    func convertSelection() -> Bool {
-        guard isActiveController, !markedTextHost, let client = client() as? any IMKTextInput else { return false }
+    func convertSelection() -> Bool? {
+        guard isActiveController, !markedTextHost, let client = client() as? any IMKTextInput else { return nil }
         return SelectedTextConversion.convert(in: client)
     }
 
