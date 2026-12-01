@@ -12,40 +12,27 @@ public enum LayoutConversion {
 
     public struct Result: Equatable, Sendable {
         public let text: String
-        /// The language of the last converted run, which the next typed word should follow.
+        /// Whether the selection became Korean, which the next typed word should follow.
         public let endsInKorean: Bool
     }
 
-    /// Converts each run that reads as text typed with the wrong input source and keeps the rest.
-    /// - A Latin run becomes Hangul only when it composes into complete syllables,
-    ///   so "스크린tit을" becomes "스크린샷을" but an English word such as "report" stays.
-    /// - A Hangul run becomes its two-set keys only when it holds a bare jamo or its keys form
-    ///   a known English word, so "ㅛㅐㅕ" becomes "you" but "보고서" stays.
-    /// Returns nil when no run would change.
-    public static func convert(_ text: String, isEnglishWord: (String) -> Bool = { _ in false }) throws -> Result? {
-        var output = "", endsInKorean: Bool?
-        for run in runs(text.precomposedStringWithCanonicalMapping) {
+    /// Converts the selection to the other layout, keeping digits, spaces and symbols.
+    /// - With any Latin letters, the Latin runs become Hangul and existing Hangul stays,
+    ///   so "스크린tit을" becomes "스크린샷을".
+    /// - With Hangul only, the Hangul becomes its two-set keys, so "ㅅㄷㄴㅅ" becomes "test".
+    /// Returns nil when nothing would change, such as digits only.
+    public static func convert(_ text: String) throws -> Result? {
+        let normalized = text.precomposedStringWithCanonicalMapping
+        let toKorean = normalized.unicodeScalars.contains(where: isLatinLetter)
+        var output = ""
+        for run in runs(normalized) {
             switch run.script {
-            case .latin:
-                let composed = try HangulComposer.compose(run.text)
-                if composed.unicodeScalars.allSatisfy(isSyllable) {
-                    output += composed
-                    endsInKorean = true
-                    continue
-                }
-            case .hangul:
-                let typed = keys(for: run.text)
-                if run.text.unicodeScalars.contains(where: isJamo) || isEnglishWord(typed.lowercased()) {
-                    output += typed
-                    endsInKorean = false
-                    continue
-                }
-            case .other: break
+            case .latin: output += try HangulComposer.compose(run.text)
+            case .hangul: output += toKorean ? run.text : keys(for: run.text)
+            case .other: output += run.text
             }
-            output += run.text
         }
-        guard let endsInKorean else { return nil }
-        return Result(text: output, endsInKorean: endsInKorean)
+        return output == normalized ? nil : Result(text: output, endsInKorean: toKorean)
     }
 
     /// The two-set keys that type the given Hangul. Non-Hangul characters are kept.

@@ -3,7 +3,7 @@ import InputMethodKit
 import HannyeongCore
 import os
 
-/// Right ⌘ on a selection re-reads only the mistyped parts as the other layout, e.g. "tit" → "샷".
+/// Right ⌘ on a selection re-reads it as the other layout, e.g. "tit" → "샷".
 @MainActor
 enum SelectedTextConversion {
     private static let logger = Logger(subsystem: "com.yeop.inputmethod.Hannyeong", category: "Shortcuts")
@@ -27,10 +27,8 @@ enum SelectedTextConversion {
             return nil
         }
         do {
-            // Auto-selected fields (address bars, Finder rename) hold real words, which stay as they are.
-            let english = try LocalModelService.wordFrequencies().english
-            guard let result = try LayoutConversion.convert(original, isEnglishWord: { english[$0] != nil }) else {
-                logger.notice("Selection conversion skipped; nothing reads as mistyped")
+            guard let result = try LayoutConversion.convert(original) else {
+                logger.notice("Selection conversion skipped; nothing to convert")
                 return nil
             }
             client.insertText(result.text, replacementRange: selected)
