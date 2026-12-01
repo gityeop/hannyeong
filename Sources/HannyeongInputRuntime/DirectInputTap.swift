@@ -413,7 +413,7 @@ final class DirectInputTap {
         guard enabled, type == .keyDown else { return }
         let state: String
         if isSoftwareText(event) { state = "software-text" }
-        else if IsSecureEventInputEnabled() { state = "secure-input" }
+        else if SecureInputScope.active() { state = "secure-input" }
         else if event.getIntegerValueField(.eventTargetUnixProcessID) > 0,
                 let route = textRoute, !route.acceptsKeyboardTarget(event.getIntegerValueField(.eventTargetUnixProcessID)) { state = "target-mismatch" }
         else if textRoute == nil { state = "no-text-route" }
@@ -503,7 +503,7 @@ final class DirectInputTap {
             reset()
             return Unmanaged.passUnretained(event)
         }
-        if IsSecureEventInputEnabled() {
+        if SecureInputScope.active() {
             reset()
             return Unmanaged.passUnretained(event)
         }
@@ -691,7 +691,7 @@ final class DirectInputTap {
     private func applyWake(_ proxy: CGEventTapProxy?) {
         guard enabled, !openAIKeyboardIsElsewhere,
               nativeClientRoute || (textRoute != nil && !routeChecking), functionKeysHeld.isEmpty else { return }
-        if (nativeClientRoute || textRoute?.usesOpenAIKeyboardRoute == true) && IsSecureEventInputEnabled() {
+        if (nativeClientRoute || textRoute?.usesOpenAIKeyboardRoute == true) && SecureInputScope.active() {
             reset()
             return
         }
@@ -860,7 +860,7 @@ final class DirectInputTap {
                             self.ready = (request, text, target)
                             if !self.routeChecking { try self.wake() }
                         } else {
-                            guard !IsSecureEventInputEnabled() else { self.reset(); return }
+                            guard !SecureInputScope.active() else { self.reset(); return }
                             try self.applyDecision(text, for: request, proxy: nil)
                         }
                     } catch { self.stop(error) }

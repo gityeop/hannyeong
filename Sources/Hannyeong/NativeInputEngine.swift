@@ -56,7 +56,7 @@ final class NativeInputEngine: NSObject {
     }
 
     func handleNative(_ event: NSEvent, output: NativeNotionOutput) -> Bool {
-        if IsSecureEventInputEnabled() {
+        if SecureInputScope.active() {
             deactivateNativeOutput(output)
             return false
         }

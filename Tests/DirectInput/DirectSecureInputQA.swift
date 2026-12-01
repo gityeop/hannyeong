@@ -5,6 +5,7 @@ import Carbon
     var source: String
     var secure = false
     var sudoPassword = false
+    var held: Bool?
     var reads = 0
     var selected: [String] = []
     var entries = 0
@@ -15,6 +16,7 @@ import Carbon
     func monitor(_ owner: String) -> DirectSecureInputSource {
         DirectSecureInputSource(sourceID: owner, entering: { self.entries += 1 }, restored: { self.restorations += 1 },
             isSecure: { self.secure || self.sudoPassword },
+            held: { self.held ?? (self.secure || self.sudoPassword) },
             currentSource: { self.reads += 1; return self.source },
             selectSource: { self.selected.append($0); self.source = $0 },
             asciiLayout: { self.ascii }, now: { self.time })
@@ -43,6 +45,18 @@ private func require(_ condition: @autoclosure () -> Bool, _ message: String) th
 
     @MainActor static func run(owner: String) throws {
         let abc = "com.apple.keylayout.ABC"
+        do {
+            let s = State(owner), m = s.monitor(owner)
+            s.secure = true; m.check()
+            s.secure = false; s.held = true
+            for _ in 0..<6 { m.check(); s.source = abc; m.sourceChanged(); s.time += 0.21 }
+            try require(s.selected.filter { $0 == owner }.count == 3 && s.source == abc && s.restorations == 0,
+                        "Restoring kept fighting a process that reselects ABC while secure input is held elsewhere")
+            s.held = false; s.settleExit(m)
+            try require(s.source == owner && s.restorations == 1,
+                        "The owner was not restored after background secure input was released")
+            print("PASS restoring \(owner) stops after 3 reverted attempts and resumes after release")
+        }
         do {
             let s = State(owner), m = s.monitor(owner)
             s.secure = true; m.check()
