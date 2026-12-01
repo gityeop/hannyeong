@@ -10,7 +10,7 @@ public final class SecureInputMonitor: NSObject {
     private var activePID: pid_t?
     private lazy var sudoPassword: SudoPasswordMonitor = SudoPasswordMonitor { [weak self] in self?.state.check() }
     private lazy var state: DirectSecureInputSource = DirectSecureInputSource(sourceID: sourceID, entering: entering, restored: restored,
-        isSecure: { [weak self] in IsSecureEventInputEnabled() || self?.sudoPassword.active == true },
+        isSecure: { [weak self] in SecureInputScope.active() || self?.sudoPassword.active == true },
         poll: { [weak self] in
             guard let self else { return }
             self.sudoPassword.refresh(rootPID: self.activePID, needed: self.state.shouldObserveSudo)
