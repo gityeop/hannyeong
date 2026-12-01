@@ -6,6 +6,7 @@ TASK_QA="$TASK_ROOT/.build/direct-secure-input"
 mkdir -p "$TASK_QA"
 xcrun swiftc -parse-as-library -swift-version 5 \
     "$TASK_ROOT/Sources/HannyeongInputRuntime/DirectSecureInputSource.swift" \
+    "$TASK_ROOT/Sources/HannyeongInputRuntime/HannyeongSourceID.swift" \
     "$TASK_ROOT/Tests/DirectInput/DirectSecureInputQA.swift" \
     -framework AppKit -framework Carbon -o "$TASK_QA/DirectSecureInputQA"
 xcrun swiftc -parse-as-library -swift-version 5 \
