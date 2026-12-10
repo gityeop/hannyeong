@@ -383,7 +383,8 @@ final class CompositionSession {
                 logDiagnostic("toggle_no_recent_conversion")
                 return
             }
-            // Game chat boxes ignore replacementRange and would append the alternate after the word.
+            // Marked-text hosts: game chat boxes ignore replacementRange and would append the alternate
+            // after the word; iWork's handling of replacementRange is unverified.
             guard committedTextEdits else {
                 logDiagnostic("toggle_committed_unsupported")
                 return
