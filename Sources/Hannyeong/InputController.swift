@@ -11,6 +11,7 @@ final class InputController: IMKInputController, SelectionConverting {
     private var session: CompositionSession?
     private var directMode = false
     private var markedTextHost = false
+    private var canvasEditor = false
     private var nativeOutput: NativeNotionOutput?
     private var isActiveController = false
     private var feedbackWindow: FeedbackPanel?
@@ -34,7 +35,8 @@ final class InputController: IMKInputController, SelectionConverting {
             self.session?.toggleLanguage()
             self.shortcutLogger.notice("Right Command single tap handled")
         case .correction:
-            // Game chat boxes can't replace committed text, so a correction would append instead.
+            // Marked-text hosts: game chat boxes can't replace committed text, so a correction would append
+            // instead; iWork's replacement of committed text is unverified.
             guard !self.markedTextHost else { return }
             self.showFeedback(scope: .always, completePending: true)
             self.shortcutLogger.notice("Right Command double tap handled")
@@ -87,6 +89,7 @@ final class InputController: IMKInputController, SelectionConverting {
     private func synchronizeMode(for client: any IMKTextInput) {
         let hostBundleID = client.bundleIdentifier() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         markedTextHost = MarkedTextHost.contains(hostBundleID)
+        canvasEditor = MarkedTextHost.isCanvasEditor(hostBundleID)
         NativeInputEngine.shared.activeController = self
         let direct = NativeInputEngine.shared.liveDetectionEnabled && !markedTextHost
         if direct != directMode {
@@ -138,6 +141,7 @@ final class InputController: IMKInputController, SelectionConverting {
             session = CompositionSession(client: client, hostBundleID: previewHostBundleID,
                                          liveDetectionOverride: false,
                                          committedTextEdits: !markedTextHost,
+                                         emulatesWordDeletion: markedTextHost && !canvasEditor,
                                          onPreviewStart: { [weak self] in self?.prepareAlternatePreview() },
                                          onPreview: { [weak self] text in self?.showAlternatePreview(text) })
         }

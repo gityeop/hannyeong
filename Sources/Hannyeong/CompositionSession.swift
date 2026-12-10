@@ -93,6 +93,7 @@ final class CompositionSession {
     /// False for hosts without an accessibility text field: committed text can't be selected
     /// or replaced there, so only the word still being composed can change.
     private let committedTextEdits: Bool
+    private let emulatesWordDeletion: Bool
     private var priorWordCorrectionEnabled: Bool {
         committedTextEdits && PriorWordCorrectionSettings.enabled(in: previewDefaults)
     }
@@ -141,6 +142,7 @@ final class CompositionSession {
          hostBundleID: String? = nil,
          liveDetectionOverride: Bool? = nil,
          committedTextEdits: Bool = true,
+         emulatesWordDeletion: Bool = false,
          selectCommittedText: ((String) async throws -> NSRange)? = nil,
          confirmCommittedText: ((String) async throws -> Int)? = nil,
          forwardHostEvent: ((NSEvent) async throws -> Void)? = nil,
@@ -161,6 +163,7 @@ final class CompositionSession {
         self.liveDetectionOverride = liveDetectionOverride
         self.hostBundleID = hostBundleID
         self.committedTextEdits = committedTextEdits
+        self.emulatesWordDeletion = emulatesWordDeletion
         self.selectCommittedText = selectCommittedText ?? { expected in
             try await CommittedTextSelection.select(expected, hostBundleID: hostBundleID)
         }
@@ -380,7 +383,8 @@ final class CompositionSession {
                 logDiagnostic("toggle_no_recent_conversion")
                 return
             }
-            // Game chat boxes ignore replacementRange and would append the alternate after the word.
+            // Marked-text hosts: game chat boxes ignore replacementRange and would append the alternate
+            // after the word; iWork's handling of replacementRange is unverified.
             guard committedTextEdits else {
                 logDiagnostic("toggle_committed_unsupported")
                 return
@@ -675,7 +679,7 @@ final class CompositionSession {
     /// Game chat boxes implement only deleteBackward:, so ⌥⌫ and ⌘⌫ do nothing there.
     /// Emulate them with plain Backspaces once nothing is being composed.
     private func hostDeletionCount(for event: NSEvent) -> Int? {
-        guard !committedTextEdits, event.keyCode == 51 else { return nil }
+        guard emulatesWordDeletion, event.keyCode == 51 else { return nil }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard flags == .command || flags == .option else { return nil }
         if flags == .option, !raw.isEmpty || !words.isEmpty { return nil }
