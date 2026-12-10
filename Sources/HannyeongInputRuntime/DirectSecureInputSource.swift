@@ -8,6 +8,8 @@ final class DirectSecureInputSource: NSObject {
     private static let abc = "com.apple.keylayout.ABC"
     private let sourceID: String
     private let isSecure: @MainActor () -> Bool
+    /// The session-wide flag. It can stay set while `isSecure` says the secure field belongs to a background app.
+    private let held: @MainActor () -> Bool
     private let currentSource: @MainActor () -> String
     private let selectSource: @MainActor (String) throws -> Void
     private let asciiLayout: @MainActor () -> String?
@@ -24,10 +26,13 @@ final class DirectSecureInputSource: NSObject {
     private var restoreDirect = false
     private var exitCandidate: (source: String, since: TimeInterval)?
     private var failed = false
+    /// Restores attempted in this exit. Another process can keep reselecting ASCII while it holds secure input.
+    private var restoreAttempts = 0
 
     init(sourceID: String, entering: @escaping @MainActor () -> Void,
          restored: @escaping @MainActor () -> Void = {},
          isSecure: @escaping @MainActor () -> Bool = { IsSecureEventInputEnabled() },
+         held: @escaping @MainActor () -> Bool = { IsSecureEventInputEnabled() },
          currentSource: @escaping @MainActor () -> String = DirectSecureInputSource.systemSource,
          selectSource: @escaping @MainActor (String) throws -> Void = DirectSecureInputSource.systemSelect,
          asciiLayout: @escaping @MainActor () -> String? = DirectSecureInputSource.systemASCIILayout,
@@ -37,6 +42,7 @@ final class DirectSecureInputSource: NSObject {
         self.entering = entering
         self.restored = restored
         self.isSecure = isSecure
+        self.held = held
         self.currentSource = currentSource
         self.selectSource = selectSource
         self.asciiLayout = asciiLayout
@@ -80,6 +86,7 @@ final class DirectSecureInputSource: NSObject {
         do {
             if enabled {
                 exitCandidate = nil
+                restoreAttempts = 0
                 if !secure {
                     ascii = asciiLayout()
                     restoreDirect = source == sourceID || (source == ascii && previousSource == sourceID)
@@ -106,7 +113,18 @@ final class DirectSecureInputSource: NSObject {
                         return
                     }
                     guard time - candidate.since >= 0.2 else { return }
-                    if source == ascii { try selectSource(sourceID) }
+                    if source == ascii {
+                        // Stop fighting a process that keeps selecting ASCII; restore once secure input is released.
+                        if restoreAttempts >= 3 && held() {
+                            if restoreAttempts == 3 {
+                                restoreAttempts += 1
+                                logger.notice("Another process keeps selecting the ASCII layout while secure input is held; waiting for release")
+                            }
+                            return
+                        }
+                        restoreAttempts += 1
+                        try selectSource(sourceID)
+                    }
                     let selected = currentSource()
                     guard selected == sourceID else {
                         throw NSError(domain: "HannyeongDirect.SecureInput", code: -2,
@@ -123,6 +141,7 @@ final class DirectSecureInputSource: NSObject {
                 secure = false
                 restoreDirect = false
                 exitCandidate = nil
+                restoreAttempts = 0
                 ascii = nil
                 if restore {
                     restored()

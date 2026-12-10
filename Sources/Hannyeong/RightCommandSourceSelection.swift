@@ -47,7 +47,7 @@ final class RightCommandSourceSelection {
         }
         guard let down = pressedAt else { return }
         pressedAt = nil
-        guard event.timestamp - down <= 0.5, !IsSecureEventInputEnabled() else { return }
+        guard event.timestamp - down <= 0.5, !SecureInputScope.active() else { return }
         selectHannyeong()
     }
 
