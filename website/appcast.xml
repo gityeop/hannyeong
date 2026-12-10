@@ -3,6 +3,22 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.30</title>
+            <pubDate>Thu, 10 Dec 2026 09:48:09 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>193</sparkle:version>
+            <sparkle:shortVersionString>0.4.30</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.30</h2>
+<ul>
+<li>Keynote·Pages·Numbers에서 한녕을 켜도 영어만 입력되던 문제를 수정했습니다.</li>
+<li>이 앱들에서는 단어를 마칠 때(스페이스 등) 한글·영어를 자동으로 고릅니다. 오른쪽 ⌘는 입력 중인 단어만 바꾸고, 앞 단어 자동 교정은 꺼집니다.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.30/Hannyeong-0.4.30-arm64.zip" length="53629217" type="application/octet-stream" sparkle:edSignature="hVmtvTkVipX+1YPQc2P7biH6lgPbpqFTX1EFtJ9fjaZrRGLO3SisC4iq6jgw7L9fkVH0h1uNIIYNgsMgNntBBA=="/>
+        </item>
+        <item>
             <title>0.4.29</title>
             <pubDate>Tue, 01 Dec 2026 22:39:34 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
