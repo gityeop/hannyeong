@@ -107,7 +107,7 @@ public final class TypingEngine {
     public func resumeAfterSecureInput() { routeMonitor.resume() }
     public func recheckInputTarget() { routeMonitor.refresh(.inputClientChanged) }
     public func dismissCandidates() { input.dismissCandidates() }
-    public func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool) {
-        input.configure(live: live, fixedEnglish: fixedEnglish, backfill: backfill)
+    public func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool, autoClosePairs: Bool = false) {
+        input.configure(live: live, fixedEnglish: fixedEnglish, backfill: backfill, autoClosePairs: autoClosePairs)
     }
 }

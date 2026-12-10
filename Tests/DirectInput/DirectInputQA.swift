@@ -143,6 +143,24 @@ private final class Harness {
     }
     var requests: [(DirectSession.Snapshot, CheckedContinuation<DirectSession.Decision, Error>)] = []
     var remoteKeyboardPID: Int64?
+    var caretReadable = true
+    var caretReads = 0
+    /// A host that has not yet applied the keys already sent.
+    var laggingCaret: DirectFocus.CaretNeighbors?
+    var selection: NSRange {
+        get { editor!.selectedRange() }
+        set { editor!.setSelectedRange(newValue) }
+    }
+    /// Mirrors DirectFocus.caretNeighbors: nil for an unreadable caret or a selection.
+    func caretNeighbors() -> DirectFocus.CaretNeighbors? {
+        caretReads += 1
+        guard caretReadable else { return nil }
+        if let laggingCaret { return laggingCaret }
+        guard let editor else { return .init(before: text.last, after: nil) }
+        let range = editor.selectedRange(), string = editor.string as NSString
+        guard range.length == 0 else { return nil }
+        return .init(before: string.substring(to: range.location).last, after: string.substring(from: range.location).first)
+    }
     var virtualKeyboardSource: CGEventSource?
     var observerTargetPID: pid_t?
     lazy var input: DirectInputTap = try! DirectInputTap(decide: { [self] request in
@@ -187,6 +205,7 @@ private final class Harness {
         nativeOutput?.reset(reason)
         if reason == .hostBackspace { nativeHostDeletionResets += 1 }
     }, advanceNativeText: { [self] in nativeOutput?.advance(utf16: $0) },
+    readCaret: { [self] _ in caretNeighbors() },
     initialOpenAIRoute: { [self] pid in
         var route = try focusChecks.capture(pid)
         route?.usesOpenAIKeyboardRoute = true
@@ -236,6 +255,8 @@ private final class Harness {
                 editor.selectAll(nil)
             } else if code == 123 && event.flags.contains(.maskShift) {
                 editor.moveLeftAndModifySelection(nil)
+            } else if code == 123 || code == 124 {
+                if code == 123 { editor.moveLeft(nil) } else { editor.moveRight(nil) }
             } else if code == 51 {
                 if event.flags.contains(.maskCommand) { editor.deleteToBeginningOfLine(nil) }
                 else if event.flags.contains(.maskAlternate) { editor.deleteWordBackward(nil) }
@@ -420,6 +441,10 @@ struct DirectInputQA {
                 try await nativeBackspaceChecks()
                 try await clientCommandDeleteChecks()
                 try await clientOwnedDeliveryChecks()
+                return
+            }
+            if CommandLine.arguments.dropFirst().elementsEqual(["--caret-ax"]) {
+                try await caretAccessibilityChecks()
                 return
             }
             if CommandLine.arguments.contains("--event-tap-recovery") {
@@ -668,7 +693,228 @@ struct DirectInputQA {
         print("PASS typing leaves a pending focus check intact; a real focus change discards the stale route")
     }
 
+    /// Reads an in-process NSTextView through AX. Needs Accessibility permission for the terminal; posts no keys.
+    @MainActor static func caretAccessibilityChecks() async throws {
+        try require(AXIsProcessTrusted(), "--caret-ax needs Accessibility permission for this terminal")
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        let view = NSTextView(frame: window.contentView!.bounds)
+        window.contentView!.addSubview(view)
+        window.orderFrontRegardless()
+        window.makeKey()
+        window.makeFirstResponder(view)
+        final class Box: @unchecked Sendable { var done = false; var value: DirectFocus.CaretNeighbors? }
+        func read() throws -> DirectFocus.CaretNeighbors? {
+            // AX requests to this process are served by its main run loop, so read from another thread.
+            let box = Box()
+            DispatchQueue.global().async {
+                let field = AXUIElementCreateApplication(getpid())
+                var focused: CFTypeRef?
+                if AXUIElementCopyAttributeValue(field, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let focused {
+                    box.value = DirectFocus(pid: getpid(), field: focused as! AXUIElement, window: nil, commands: .keyBindings).caretNeighbors()
+                }
+                DispatchQueue.main.async { box.done = true }
+            }
+            let deadline = Date().addingTimeInterval(3)
+            while !box.done, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            guard box.done else { throw DirectFailure(detail: "The AX caret read timed out") }
+            return box.value
+        }
+        for (text, caret, length, expected) in [
+            ("", 0, 0, DirectFocus.CaretNeighbors(before: nil, after: nil)),
+            ("ab", 2, 0, .init(before: "b", after: nil)),
+            ("a b", 1, 0, .init(before: "a", after: " ")),
+            ("한녕(x)", 3, 0, .init(before: "(", after: "x")),
+            ("x👍y", 1, 0, .init(before: "x", after: "👍")),
+            ("x👍y", 3, 0, .init(before: "👍", after: "y")),
+            ("line\nnext", 4, 0, .init(before: "e", after: "\n")),
+        ] as [(String, Int, Int, DirectFocus.CaretNeighbors?)] {
+            view.string = text
+            view.setSelectedRange(NSRange(location: caret, length: length))
+            let neighbors = try read()
+            try require(neighbors == expected, "AX caret neighbors for \(text.debugDescription) at \(caret): \(String(describing: neighbors))")
+        }
+        view.string = "abc"
+        view.setSelectedRange(NSRange(location: 0, length: 2))
+        let selected = try read()
+        try require(selected == nil, "A selection reported caret neighbors")
+        window.close()
+        print("PASS AX caret neighbors from an NSTextView: edges, Hangul, surrogate pairs, newline; selection is unknown")
+    }
+
+    @MainActor static func autoClosePairChecks() async throws {
+        let shifted: [String: CGKeyCode] = ["(": 25, ")": 29, "{": 33, "}": 30, "\"": 39]
+        func press(_ h: Harness, _ key: String) {
+            if let code = shifted[key] { h.key(key, code: code, flags: .maskShift) }
+            else if key == "[" { h.key(key, code: 33) }
+            else if key == "]" { h.key(key, code: 30) }
+            else if key == "'" { h.key(key, code: 39) }
+            else if key == "⌫" { h.key("", code: 51) }
+            else { h.key(key) }
+        }
+        func harness(enabled: Bool = true, native: Bool = false) -> Harness {
+            let h = Harness(nativeMode: native, editor: CachedSelectionTextView(frame: .zero))
+            h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: true, backfill: true, autoClosePairs: enabled)
+            return h
+        }
+        func expect(_ h: Harness, _ text: String, caret: Int, _ message: String) throws {
+            try require(h.text == text && h.selection == NSRange(location: caret, length: 0) && h.errors.isEmpty,
+                        "\(message): text=\(h.text) selection=\(h.selection) errors=\(h.errors)")
+        }
+
+        do {
+            let h = harness(enabled: false)
+            press(h, "("); press(h, "\"")
+            try expect(h, "(\"", caret: 2, "Auto-close ran while its setting was off")
+            try require(h.caretReads == 0, "A disabled auto-close still read the caret")
+        }
+        for (opener, pair) in [("(", "()"), ("[", "[]"), ("{", "{}"), ("\"", "\"\"")] {
+            let h = harness()
+            press(h, opener)
+            try expect(h, pair, caret: 1, "\(opener) did not insert its closer with the caret between")
+            press(h, "1"); press(h, " ")
+            try expect(h, String(pair.first!) + "1 " + String(pair.last!), caret: 3, "Typing inside \(pair) moved its closer")
+            press(h, String(pair.last!))
+            try expect(h, String(pair.first!) + "1 " + String(pair.last!), caret: 4, "Typing \(pair.last!) did not step over the inserted closer")
+            press(h, String(pair.last!))
+            try require(h.text.hasSuffix(String(pair.last!) + String(pair.last!)) && h.selection.location == 5,
+                        "A second closer after stepping over was not typed normally: \(h.text)")
+        }
+        print("PASS auto-close inserts ( [ { \" pairs, keeps the closer while typing, and steps over the inserted closer once")
+
+        do {
+            let h = harness()
+            press(h, "'")
+            try expect(h, "'", caret: 1, "The single quote was auto-closed")
+            h.input.reset(); h.text = "abc"
+            press(h, "\"")
+            try expect(h, "abc\"", caret: 4, "A quote after a letter was auto-closed")
+            h.input.reset(); h.text = "가"
+            press(h, "\"")
+            try expect(h, "가\"", caret: 2, "A quote after Hangul was auto-closed")
+            h.input.reset(); h.text = "7"
+            press(h, "\"")
+            try expect(h, "7\"", caret: 2, "A quote after a digit was auto-closed")
+            h.input.reset(); h.text = "f"
+            press(h, "(")
+            try expect(h, "f()", caret: 2, "A bracket after a name was not auto-closed")
+            h.input.reset(); h.text = "x = "
+            press(h, "\"")
+            try expect(h, "x = \"\"", caret: 5, "A quote after a space was not auto-closed")
+        }
+        do {
+            let h = harness()
+            for following in ["a", "가", "1", "(", "."] {
+                h.input.reset(); h.text = "x" + following; h.selection = NSRange(location: 1, length: 0)
+                press(h, "(")
+                try expect(h, "x(" + following, caret: 2, "A bracket before \(following) was auto-closed")
+                h.input.reset(); h.text = " " + following; h.selection = NSRange(location: 1, length: 0)
+                press(h, "\"")
+                try expect(h, " \"" + following, caret: 2, "A quote before \(following) was auto-closed")
+            }
+            for following in [" ", "\n", ")", "]", "}", ",", ";"] {
+                h.input.reset(); h.text = "x" + following; h.selection = NSRange(location: 1, length: 0)
+                press(h, "(")
+                try expect(h, "x()" + following, caret: 2, "A bracket before \(following.debugDescription) was not auto-closed")
+            }
+        }
+        print("PASS auto-close skips the single quote, quotes after letters/digits/Hangul, and openers before attached text")
+
+        do {
+            let h = harness()
+            h.caretReadable = false
+            press(h, "("); press(h, "\"")
+            try expect(h, "(\"", caret: 2, "Auto-close ran without a readable caret")
+            h.caretReadable = true
+            h.input.reset(); h.text = "ab"; h.selection = NSRange(location: 0, length: 2)
+            press(h, "(")
+            try expect(h, "(", caret: 1, "Auto-close ran over a selection")
+        }
+        do {
+            let h = harness(native: true)
+            h.focusChecks.hostBundleID = "notion.id"
+            h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
+            press(h, "(")
+            try require(h.text == "(" && h.caretReads == 0, "Auto-close ran in an IMK-owned Notion field: \(h.text)")
+        }
+        print("PASS auto-close leaves the key alone without a readable caret, over a selection, and in IMK-owned fields")
+
+        do {
+            let h = harness()
+            press(h, "(")
+            press(h, "⌫")
+            try expect(h, "", caret: 0, "Backspace in a new pair did not delete both characters")
+            press(h, "("); press(h, "(")
+            try expect(h, "(())", caret: 2, "Nested brackets did not auto-close")
+            press(h, "⌫")
+            try expect(h, "()", caret: 1, "Backspace in a nested pair did not delete only the inner pair")
+            press(h, ")")
+            try expect(h, "()", caret: 2, "The outer closer was not stepped over after deleting the inner pair")
+            h.input.reset(); h.text = "()"; h.selection = NSRange(location: 1, length: 0)
+            press(h, "⌫")
+            try expect(h, ")", caret: 0, "Backspace deleted a closer that the user typed")
+            h.input.reset(); h.text = ""
+            press(h, "("); press(h, "1"); press(h, "⌫")
+            try expect(h, "()", caret: 1, "Backspace after typing inside a pair did not delete one character")
+            press(h, "⌫")
+            try expect(h, "", caret: 0, "Backspace in an emptied pair did not delete both characters")
+            press(h, "("); h.key("", code: 124); press(h, ")")
+            try expect(h, "())", caret: 3, "Overtyping survived a caret move")
+        }
+        do {
+            // AX answers before the host applies the pair this tap just sent.
+            let h = harness()
+            h.text = "f"
+            press(h, "("); h.laggingCaret = .init(before: "f", after: nil)
+            press(h, ")")
+            try expect(h, "f()", caret: 3, "A fast closer after a lagging AX read typed a second closer")
+            h.laggingCaret = nil; h.input.reset(); h.text = "f"
+            press(h, "("); h.laggingCaret = .init(before: "f", after: nil)
+            press(h, "⌫")
+            try expect(h, "f", caret: 1, "A fast Backspace after a lagging AX read left the closer")
+            h.laggingCaret = nil; h.input.reset(); h.text = "x)"; h.selection = NSRange(location: 1, length: 0)
+            h.key("1"); h.laggingCaret = .init(before: "x", after: ")")
+            press(h, ")")
+            try expect(h, "x1))", caret: 3, "A lagging read stepped over a closer the tap did not insert")
+        }
+        print("PASS Backspace removes a just-closed pair, nested closers stay owned, caret moves end ownership, and lagging AX reads keep the pair")
+
+        do {
+            let h = harness()
+            h.input.configure(live: true, fixedEnglish: false, backfill: true, autoClosePairs: true)
+            h.type("so")
+            try require(h.text == "내", "The Hangul fixture did not compose: \(h.text)")
+            press(h, "(")
+            try expect(h, "내()", caret: 2, "A bracket after a Hangul word did not auto-close")
+            press(h, "\"")
+            try expect(h, "내(\"\")", caret: 3, "A quote after a bracket did not auto-close")
+            // Late word decisions edit left of the caret and keep the closers.
+            for _ in 0..<4 {
+                if h.requests.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+                guard !h.requests.isEmpty else { break }
+                let (request, continuation) = h.requests.removeFirst()
+                if let separator = request.separator {
+                    let reading = DirectBackfill.Reading(text: "so", probabilities: ["so": 1])
+                    let frequencies = try JSONDecoder().decode(WordFrequencies.self, from: Data("{\"english\":{},\"korean\":{}}".utf8))
+                    continuation.resume(returning: .boundary(try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator),
+                        before: request.before, previous: request.recent, decided: reading, alternate: nil, frequencies: frequencies)))
+                } else {
+                    continuation.resume(returning: .live(try .init(text: request.raw, raw: request.raw)))
+                }
+                try await h.settle(); h.flushWake()
+            }
+            try expect(h, "so(\"\")", caret: 4, "A word decision lost the auto-closed characters")
+            press(h, "\""); press(h, ")")
+            try expect(h, "so(\"\")", caret: 6, "The closers were not stepped over after a word decision")
+        }
+        print("PASS auto-close coexists with Hangul composition and late word decisions")
+    }
+
     @MainActor static func run() async throws {
+        try await autoClosePairChecks()
         try await routeChecksDuringTyping()
         try await nativeBackspaceChecks()
         try await clientCommandDeleteChecks()

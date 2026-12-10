@@ -124,7 +124,8 @@ final class NativeInputEngine: NSObject {
         let defaults = UserDefaults.standard
         engine?.configure(live: true,
             fixedEnglish: nil,
-            backfill: PriorWordCorrectionSettings.enabled(in: defaults))
+            backfill: PriorWordCorrectionSettings.enabled(in: defaults),
+            autoClosePairs: PairAutoClose.enabled(in: defaults))
     }
 
     private func synchronizeSource() {

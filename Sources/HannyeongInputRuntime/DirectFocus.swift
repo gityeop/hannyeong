@@ -241,6 +241,39 @@ struct DirectFocus {
         return nil
     }
 
+    /// The characters on each side of an empty selection; nil marks a text edge.
+    struct CaretNeighbors: Equatable {
+        let before: Character?
+        let after: Character?
+    }
+
+    /// Returns nil when the field does not report its caret and text, or when text is selected.
+    /// Runs inside the key tap for bracket and quote keys only, so the AX timeout is short.
+    func caretNeighbors() -> CaretNeighbors? {
+        AXUIElementSetMessagingTimeout(field, 0.03)
+        defer { AXUIElementSetMessagingTimeout(field, 0.1) }
+        var selected: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &selected) == .success,
+              let selected, CFGetTypeID(selected) == AXValueGetTypeID() else { return nil }
+        var caret = CFRange()
+        guard AXValueGetValue(selected as! AXValue, .cfRange, &caret), caret.length == 0, caret.location >= 0 else { return nil }
+        var count: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXNumberOfCharactersAttribute as CFString, &count) == .success,
+              let total = (count as? NSNumber)?.intValue, caret.location <= total else { return nil }
+        // Two UTF-16 units on each side cover one surrogate pair.
+        let start = max(0, caret.location - 2)
+        var range = CFRange(location: start, length: min(total, caret.location + 2) - start)
+        guard range.length > 0 else { return CaretNeighbors(before: nil, after: nil) }
+        let parameter = AXValueCreate(.cfRange, &range)!
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         parameter, &value) == .success,
+              let text = value as? String, text.utf16.count == range.length else { return nil }
+        let units = Array(text.utf16), split = caret.location - start
+        return CaretNeighbors(before: String(utf16CodeUnits: Array(units[..<split]), count: split).last,
+                              after: String(utf16CodeUnits: Array(units[split...]), count: units.count - split).first)
+    }
+
     /// AX uses screen coordinates with a top-left origin. Called only on the candidate worker.
     func caretBounds() throws -> CGRect {
         var selected: CFTypeRef?
