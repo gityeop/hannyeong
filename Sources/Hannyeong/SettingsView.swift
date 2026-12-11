@@ -1,4 +1,5 @@
 import AppKit
+import HannyeongCore
 import SwiftUI
 
 @MainActor
@@ -82,6 +83,7 @@ private struct GeneralSettingsView: View {
     @AppStorage("composition.previewEnglish") private var previewEnglish = false
     @AppStorage(CompositionPreviewSettings.liveEnabledKey) private var liveDetectionEnabled = true
     @AppStorage(PriorWordCorrectionSettings.enabledKey) private var priorWordCorrectionEnabled = true
+    @AppStorage(PairAutoClose.enabledKey) private var autoClosePairsEnabled = false
     @AppStorage(CompositionPreviewSettings.alternateEnabledKey) private var alternatePreviewEnabled = true
     @AppStorage(CompositionPreviewSettings.alternateSizeKey)
     private var alternatePreviewSize = CompositionPreviewSettings.AlternateSize.medium
@@ -167,6 +169,23 @@ private struct GeneralSettingsView: View {
                                 .focusable(false)
                                 .accessibilityIdentifier("prior-word-correction-enabled")
                         }
+                        Divider()
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("괄호·따옴표 자동 닫기").font(.system(size: 14, weight: .medium))
+                                Text("( [ { \"를 치면 닫는 글자를 함께 넣습니다. 입력 중 자동 판별이 켜져 있을 때 동작합니다.")
+                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("괄호·따옴표 자동 닫기", isOn: $autoClosePairsEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .focusable(false)
+                                .accessibilityIdentifier("auto-close-pairs-enabled")
+                        }
+                        .disabled(!liveDetectionEnabled)
+                        .opacity(liveDetectionEnabled ? 1 : 0.45)
                     }
                 }
                 SettingsCard {

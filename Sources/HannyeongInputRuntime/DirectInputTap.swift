@@ -32,11 +32,28 @@ final class DirectInputTap {
     private let resetNativeText: (NativeCaretReset) -> Void
     private let advanceNativeText: (Int) -> Void
     private let convertSelection: () -> Bool?
+    private let readCaret: (DirectFocus) -> DirectFocus.CaretNeighbors?
+    private let readCaretLater: @Sendable (DirectFocus) async -> DirectFocus.CaretNeighbors?
     private let latencyLogger: Logger
     private var lastRoutingState: String?
     private var observedFirstCommand = false
     private var liveDetection = true
     private var fixedLanguage: DirectBackfill.Language?
+    private var autoClosePairs = false
+    /// Closers this tap inserted, innermost last. Each sits right of the caret until a reset.
+    private var autoCloseStack: [Character] = []
+    /// The last character typed at this caret since the last reset; nil when unknown.
+    private var lastTyped: Character?
+    /// Counts key and mouse presses. A deferred closer applies only if none arrived after its opener.
+    private var inputToken = 0
+    private struct DeferredCloser {
+        let token: Int
+        let generation: Int
+        let route: DirectFocus
+        let closer: Character
+        let routingEvent: CGEvent
+    }
+    private var readyCloser: DeferredCloser?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var commandTap: CFMachPort?
@@ -103,6 +120,8 @@ final class DirectInputTap {
          resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
          advanceNativeText: @escaping (Int) -> Void = { _ in },
          convertSelection: @escaping () -> Bool? = { nil },
+         readCaret: @escaping (DirectFocus) -> DirectFocus.CaretNeighbors? = { $0.caretNeighbors() },
+         readCaretLater: @escaping @Sendable (DirectFocus) async -> DirectFocus.CaretNeighbors? = { $0.caretNeighbors(timeout: 0.25) },
          foreignOpenAIKeyboardTarget: @escaping (pid_t?) -> Void = { _ in },
          initialOpenAIRoute: @escaping (pid_t) throws -> DirectFocus? = { _ in nil },
          invalidateRoute: @escaping () -> Void = {},
@@ -133,10 +152,16 @@ final class DirectInputTap {
         self.resetNativeText = resetNativeText
         self.advanceNativeText = advanceNativeText
         self.convertSelection = convertSelection
+        self.readCaret = readCaret
+        self.readCaretLater = readCaretLater
         self.latencyLogger = Logger(subsystem: sourceID, category: "TypingLatency")
     }
 
-    func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool) {
+    func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool, autoClosePairs: Bool = false) {
+        if self.autoClosePairs != autoClosePairs {
+            self.autoClosePairs = autoClosePairs
+            autoCloseStack.removeAll()
+        }
         let language: DirectBackfill.Language? = fixedEnglish.map { $0 ? .english : .korean }
         guard liveDetection != live || fixedLanguage != language || session.backfillEnabled != backfill else { return }
         reset()
@@ -268,6 +293,9 @@ final class DirectInputTap {
         basicDecision = nil
         nativeRepair = nil
         session.reset()
+        autoCloseStack.removeAll()
+        lastTyped = nil
+        readyCloser = nil
         if let event, hostDeletesOnBackspace, event.getIntegerValueField(.keyboardEventKeycode) == kVK_Delete {
             resetNativeText(.hostBackspace)
         } else {
@@ -464,6 +492,7 @@ final class DirectInputTap {
         }
         let marker = event.getIntegerValueField(.eventSourceUserData)
         if marker == KeyboardOutput.outputMarker { return Unmanaged.passUnretained(event) }
+        if type == .keyDown || type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { inputToken &+= 1 }
         if marker == KeyboardOutput.wakeMarker {
             if usesNativeText {
                 // IMK IPC must not run while the event tap holds the host's key queue.
@@ -552,6 +581,8 @@ final class DirectInputTap {
                     }
                 }
                 if type != .keyUp {
+                    autoCloseStack.removeAll()
+                    lastTyped = nil
                     openAIKeyboardIsElsewhere = true
                     cancelRightCommand()
                     closeFeedback()
@@ -573,6 +604,8 @@ final class DirectInputTap {
         }
         if !nativeClientRoute, routeChecking, textRoute != nil, !passthroughWord {
             if type == .keyDown {
+                autoCloseStack.removeAll()
+                lastTyped = nil
                 if !modifiers.isEmpty || [36, 76, 48, 51, 53, 117, 115, 119, 116, 121, 123, 124, 125, 126].contains(code) {
                     reset(afterHostKey: event)
                 } else {
@@ -605,6 +638,7 @@ final class DirectInputTap {
         }
         if (!nativeClientRoute && (textRoute == nil || passthroughWord)) || !functionKeysHeld.isEmpty {
             cancelRightCommand()
+            if type == .keyDown { autoCloseStack.removeAll(); lastTyped = nil }
             if type == .keyDown, modifiers.isEmpty {
                 do {
                     let text = try keyboard.text(event)
@@ -702,6 +736,7 @@ final class DirectInputTap {
             if singleReady { singleReady = false; try applySingleTap(proxy) }
             try applyFeedbackReady(proxy)
             try applyReady(proxy)
+            try applyReadyCloser(proxy)
         } catch { stop(error) }
     }
 
@@ -739,12 +774,17 @@ final class DirectInputTap {
                 requestDecision()
                 return false
             }
+            lastTyped = nil
             try emit(edit, proxy)
             requestDecision()
             return true
         }
         if code == 51 {
+            if try deleteAutoClosedPair(event, proxy) { return true }
+            // Backspace removes text left of the caret; inserted closers stay right of it.
+            let closers = autoCloseStack
             reset(afterHostKey: event)
+            autoCloseStack = closers
             return false
         }
         if code == 53 {
@@ -763,23 +803,176 @@ final class DirectInputTap {
             try rememberRoute(event)
             if session.raw.isEmpty, let fixedLanguage { session.setInitialLanguage(fixedLanguage) }
             try emit(session.append(text), proxy)
+            lastTyped = text.last
             requestDecision()
             return true
         }
+        let pair = autoCloseAction(for: text, proxy: proxy)
+        if !text.isEmpty { lastTyped = text.last }
         if !session.raw.isEmpty {
             try applyBasicDecision(proxy)
             session.beginBoundary(text)
             if usesNativeText { advanceNativeText(text.utf16.count) }
             previewChanged("", "")
             requestDecision()
-            return false
+            return try applyAutoClose(pair, typed: text, event, proxy)
         }
         if !text.isEmpty {
             session.recordSeparator(text)
             if usesNativeText { advanceNativeText(text.utf16.count) }
             requestDecision()
         }
-        return false
+        return try applyAutoClose(pair, typed: text, event, proxy)
+    }
+
+    private enum AutoCloseAction {
+        case open(Character)
+        /// Step over a closer this tap inserted instead of typing a second one.
+        case overtype
+        /// The caret did not answer within the key callback. The opener passes now; a worker reads the caret again.
+        case later(opener: Character, closer: Character, before: Character?)
+    }
+
+    private static func characterClass(_ character: Character?) -> String {
+        guard let character else { return "edge" }
+        if character.isNewline { return "newline" }
+        if character.isWhitespace { return "space" }
+        if character.isLetter { return "letter" }
+        if character.isNumber { return "digit" }
+        if ")]},;".contains(character) { return "closer" }
+        return "other"
+    }
+
+    /// Reason codes and character classes only; never the text.
+    /// The bracket or quote key being decided; the typed punctuation itself is not private.
+    private var autoCloseKey: Character?
+
+    private func logAutoClose(_ outcome: String, _ neighbors: DirectFocus.CaretNeighbors? = nil) {
+        latencyLogger.notice("Auto-close decision; key=\(self.autoCloseKey.map(String.init) ?? "?", privacy: .public) outcome=\(outcome, privacy: .public) before=\(Self.characterClass(neighbors?.before), privacy: .public) after=\(Self.characterClass(neighbors?.after), privacy: .public) app=\(self.textRoute?.hostBundleID ?? "unknown", privacy: .public)")
+    }
+
+    /// Only AX text fields reached through key events. IMK clients, save sheets and menus keep the plain key.
+    private var autoCloseRoute: DirectFocus? {
+        guard autoClosePairs, !usesNativeText, let route = textRoute, route.sheet == nil, !route.isMenuInput else { return nil }
+        return route
+    }
+
+    /// The character the key stream put left of the caret since the last reset, before a busy host's AX reports it.
+    private var expectedBefore: Character? { session.raw.isEmpty ? lastTyped : session.displayed.last }
+
+    /// AX neighbors and whether they include the keys this tap already sent. nil when the caret is unreadable.
+    private func caret(_ route: DirectFocus) -> (neighbors: DirectFocus.CaretNeighbors, current: Bool)? {
+        guard let neighbors = readCaret(route) else { return nil }
+        return (neighbors, expectedBefore.map { neighbors.before == $0 } ?? true)
+    }
+
+    private func autoCloseAction(for text: String, proxy: CGEventTapProxy?) -> AutoCloseAction? {
+        guard proxy != nil, text.count == 1, let character = text.first, let route = autoCloseRoute,
+              autoCloseStack.last == character || PairAutoClose.closer(for: character) != nil else { return nil }
+        autoCloseKey = character
+        guard let (neighbors, current) = caret(route) else {
+            // Every caret move clears the stack, so an inserted closer is still right of the caret.
+            if autoCloseStack.last == character { logAutoClose("overtype-unread"); return .overtype }
+            autoCloseStack.removeAll()
+            // Chromium apps can take over 100 ms to answer AX right after reactivation.
+            guard let closer = PairAutoClose.closer(for: character) else { return nil }
+            logAutoClose("deferred")
+            return .later(opener: character, closer: closer, before: expectedBefore)
+        }
+        if autoCloseStack.last == character {
+            // A lagging read predates the closer; the stack still places it right of the caret.
+            if neighbors.after == character || !current { logAutoClose("overtype", neighbors); return .overtype }
+            autoCloseStack.removeAll()
+        }
+        // Insertions at the caret leave the following character unchanged, so a lagging read still decides it.
+        guard let closer = PairAutoClose.closer(for: character),
+              PairAutoClose.shouldClose(character, before: expectedBefore ?? neighbors.before, after: neighbors.after) else {
+            logAutoClose("kept", neighbors)
+            return nil
+        }
+        logAutoClose("opened", neighbors)
+        return .open(closer)
+    }
+
+    private func applyAutoClose(_ action: AutoCloseAction?, typed: String, _ event: CGEvent, _ proxy: CGEventTapProxy?) throws -> Bool {
+        guard let action else { return false }
+        guard let textRoute, let proxy else { throw DirectFailure(detail: "Pair auto-close has no owned text field.") }
+        if case .later(let opener, let closer, let before) = action {
+            deferCloser(opener: opener, closer: closer, before: before, route: textRoute, event: event)
+            return false
+        }
+        try rememberRoute(event)
+        let events: [CGEvent]
+        switch action {
+        case .later: return false
+        case .open(let closer):
+            events = try KeyboardOutput.events(for: .init(deleteCount: 0, text: typed + String(closer), deleteUTF16Count: 0),
+                                               routingEvent: routingEvent!, commands: textRoute.commands)
+                + KeyboardOutput.caretMove(left: true, routingEvent: routingEvent!, commands: textRoute.commands)
+            autoCloseStack.append(closer)
+        case .overtype:
+            events = try KeyboardOutput.caretMove(left: false, routingEvent: routingEvent!, commands: textRoute.commands)
+            autoCloseStack.removeLast()
+        }
+        for event in events { post(event, proxy) }
+        return true
+    }
+
+    private func deferCloser(opener: Character, closer: Character, before: Character?, route: DirectFocus, event: CGEvent) {
+        guard let routing = event.copy() else { return }
+        let token = inputToken, epoch = generation, read = readCaretLater
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let neighbors = await read(route)
+            await MainActor.run {
+                guard self.enabled, self.generation == epoch, self.inputToken == token else { return }
+                self.autoCloseKey = opener
+                // The opener must already be left of the caret, so the following character is current.
+                guard let neighbors, neighbors.before == opener,
+                      PairAutoClose.shouldClose(opener, before: before ?? neighbors.previous, after: neighbors.after) else {
+                    self.logAutoClose(neighbors == nil ? "unreadable" : "kept-later", neighbors)
+                    return
+                }
+                self.readyCloser = DeferredCloser(token: token, generation: epoch, route: route, closer: closer, routingEvent: routing)
+                do { try self.wake() } catch { self.stop(error) }
+            }
+        }
+    }
+
+    private func applyReadyCloser(_ proxy: CGEventTapProxy?) throws {
+        guard let ready = readyCloser else { return }
+        readyCloser = nil
+        guard let proxy, ready.generation == generation, ready.token == inputToken, autoClosePairs,
+              let route = textRoute, route.matches(ready.route) else { return }
+        let events = try KeyboardOutput.events(for: .init(deleteCount: 0, text: String(ready.closer), deleteUTF16Count: 0),
+                                               routingEvent: ready.routingEvent, commands: route.commands)
+            + KeyboardOutput.caretMove(left: true, routingEvent: ready.routingEvent, commands: route.commands)
+        for event in events { post(event, proxy) }
+        autoCloseStack.append(ready.closer)
+        logAutoClose("opened-later")
+    }
+
+    /// Backspace between a pair this tap closed removes both characters.
+    private func deleteAutoClosedPair(_ event: CGEvent, _ proxy: CGEventTapProxy?) throws -> Bool {
+        guard let proxy, let closer = autoCloseStack.last, let route = autoCloseRoute,
+              let opener = PairAutoClose.opener(for: closer) else { return false }
+        let read = caret(route)
+        if let (neighbors, current) = read, current {
+            guard neighbors.before == opener && neighbors.after == closer else { return false }
+        } else {
+            // A lagging or missing read: the stack and the last typed key still place the caret inside the pair.
+            guard expectedBefore == opener else { return false }
+        }
+        try rememberRoute(event)
+        let events = try KeyboardOutput.caretMove(left: false, routingEvent: routingEvent!, commands: route.commands)
+            + KeyboardOutput.events(for: .init(deleteCount: 2, text: "", deleteUTF16Count: 2),
+                                    routingEvent: routingEvent!, commands: route.commands)
+        for event in events { post(event, proxy) }
+        let outer = autoCloseStack.dropLast()
+        // Deleting text ends the owned words, as a host Backspace does.
+        reset()
+        autoCloseStack = Array(outer)
+        return true
     }
 
     private func rememberRoute(_ event: CGEvent) throws {
