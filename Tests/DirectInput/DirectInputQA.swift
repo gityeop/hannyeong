@@ -743,12 +743,46 @@ struct DirectInputQA {
             let neighbors = try read()
             try require(neighbors == expected, "AX caret neighbors for \(text.debugDescription) at \(caret): \(String(describing: neighbors))")
         }
+        // Orca's Tiptap reply field: Chromium reports the CSS placeholder as the empty editor's text.
+        for (label, placeholder) in [("답장하거나 옵션을 선택하세요", false), ("Reply or pick an option", true)] {
+            view.setAccessibilityLabel(placeholder ? nil : label)
+            view.setAccessibilityPlaceholderValue(placeholder ? label : nil)
+            for shown in [label, label + "\n"] {
+                view.string = shown
+                view.setSelectedRange(NSRange(location: 0, length: 0))
+                let empty = try read()
+                try require(empty == .init(before: nil, after: nil), "A placeholder-only field \(shown.debugDescription) did not read as empty: \(String(describing: empty))")
+            }
+            view.string = label + " 더"
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            let typed = try read()
+            try require(typed?.after == label.first, "Text longer than the placeholder read as empty: \(String(describing: typed))")
+            view.string = label
+            view.setSelectedRange(NSRange(location: 2, length: 0))
+            let inside = try read()
+            try require(inside?.after != nil, "A caret inside label-equal text read as an empty field")
+        }
+        view.setAccessibilityLabel(nil)
+        view.setAccessibilityPlaceholderValue(nil)
         view.string = "abc"
         view.setSelectedRange(NSRange(location: 0, length: 2))
         let selected = try read()
         try require(selected == nil, "A selection reported caret neighbors")
         window.close()
-        print("PASS AX caret neighbors from an NSTextView: edges, Hangul, surrogate pairs, newline; selection is unknown")
+        print("PASS AX caret neighbors from an NSTextView: edges, Hangul, surrogate pairs, newline, placeholder-only text reads empty; selection is unknown")
+    }
+
+    static func placeholderChecks() throws {
+        let label = "답장하거나 옵션을 선택하세요"
+        for (text, labels, expected) in [
+            (label, [label], true), (label + "\n", [label], true), (label + "\n", ["Other", label], true),
+            ("", [label], false), ("\n", [""], false), (label + "x", [label], false), (label + "\n\n", [label], false),
+            ("답장", [label], false), (label, [], false),
+        ] as [(String, [String], Bool)] {
+            try require(DirectFocus.showsOnlyPlaceholder(text, labels: labels) == expected,
+                        "Placeholder detection for \(text.debugDescription) returned \(!expected)")
+        }
+        print("PASS Chromium placeholder text (Orca Tiptap reply field) reads as an empty field only when it is the whole text")
     }
 
     @MainActor static func autoClosePairChecks() async throws {
@@ -974,6 +1008,7 @@ struct DirectInputQA {
     }
 
     @MainActor static func run() async throws {
+        try placeholderChecks()
         try await autoClosePairChecks()
         try await routeChecksDuringTyping()
         try await nativeBackspaceChecks()

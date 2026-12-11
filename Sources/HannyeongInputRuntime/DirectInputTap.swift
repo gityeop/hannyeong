@@ -844,8 +844,11 @@ final class DirectInputTap {
     }
 
     /// Reason codes and character classes only; never the text.
+    /// The bracket or quote key being decided; the typed punctuation itself is not private.
+    private var autoCloseKey: Character?
+
     private func logAutoClose(_ outcome: String, _ neighbors: DirectFocus.CaretNeighbors? = nil) {
-        latencyLogger.notice("Auto-close decision; outcome=\(outcome, privacy: .public) before=\(Self.characterClass(neighbors?.before), privacy: .public) after=\(Self.characterClass(neighbors?.after), privacy: .public) app=\(self.textRoute?.hostBundleID ?? "unknown", privacy: .public)")
+        latencyLogger.notice("Auto-close decision; key=\(self.autoCloseKey.map(String.init) ?? "?", privacy: .public) outcome=\(outcome, privacy: .public) before=\(Self.characterClass(neighbors?.before), privacy: .public) after=\(Self.characterClass(neighbors?.after), privacy: .public) app=\(self.textRoute?.hostBundleID ?? "unknown", privacy: .public)")
     }
 
     /// Only AX text fields reached through key events. IMK clients, save sheets and menus keep the plain key.
@@ -866,6 +869,7 @@ final class DirectInputTap {
     private func autoCloseAction(for text: String, proxy: CGEventTapProxy?) -> AutoCloseAction? {
         guard proxy != nil, text.count == 1, let character = text.first, let route = autoCloseRoute,
               autoCloseStack.last == character || PairAutoClose.closer(for: character) != nil else { return nil }
+        autoCloseKey = character
         guard let (neighbors, current) = caret(route) else {
             // Every caret move clears the stack, so an inserted closer is still right of the caret.
             if autoCloseStack.last == character { logAutoClose("overtype-unread"); return .overtype }
@@ -922,6 +926,7 @@ final class DirectInputTap {
             let neighbors = await read(route)
             await MainActor.run {
                 guard self.enabled, self.generation == epoch, self.inputToken == token else { return }
+                self.autoCloseKey = opener
                 // The opener must already be left of the caret, so the following character is current.
                 guard let neighbors, neighbors.before == opener,
                       PairAutoClose.shouldClose(opener, before: before ?? neighbors.previous, after: neighbors.after) else {

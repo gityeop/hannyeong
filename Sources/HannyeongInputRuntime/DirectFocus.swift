@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import os
 
 struct DirectFocus {
     struct RouteError: LocalizedError {
@@ -249,34 +250,67 @@ struct DirectFocus {
         var previous: Character? = nil
     }
 
+    private static let caretLogger = Logger(subsystem: "com.yeop.inputmethod.Hannyeong", category: "TypingLatency")
+
     /// Returns nil when the field does not report its caret and text in time, or when text is selected.
-    /// The key tap uses the short default; a worker may wait longer.
+    /// The key tap uses the short default; a worker may wait longer. Failures log the step and AX code only.
     func caretNeighbors(timeout: Float = 0.03) -> CaretNeighbors? {
         AXUIElementSetMessagingTimeout(field, timeout)
         defer { AXUIElementSetMessagingTimeout(field, 0.1) }
+        func failed(_ step: String, _ status: AXError? = nil) -> CaretNeighbors? {
+            Self.caretLogger.notice("Caret read failed; step=\(step, privacy: .public) ax=\(status?.rawValue ?? 0) app=\(self.hostBundleID ?? "unknown", privacy: .public)")
+            return nil
+        }
         var values: CFArray?
         let names = [kAXSelectedTextRangeAttribute, kAXNumberOfCharactersAttribute] as CFArray
-        guard AXUIElementCopyMultipleAttributeValues(field, names, [], &values) == .success,
-              let list = values as? [AnyObject], list.count == 2,
-              CFGetTypeID(list[0]) == AXValueGetTypeID(), AXValueGetType(list[0] as! AXValue) == .cfRange,
-              let total = (list[1] as? NSNumber)?.intValue else { return nil }
+        let status = AXUIElementCopyMultipleAttributeValues(field, names, [], &values)
+        guard status == .success, let list = values as? [AnyObject], list.count == 2 else { return failed("attributes", status) }
+        guard CFGetTypeID(list[0]) == AXValueGetTypeID(), AXValueGetType(list[0] as! AXValue) == .cfRange else { return failed("range") }
+        guard let total = (list[1] as? NSNumber)?.intValue else { return failed("length") }
         var caret = CFRange()
-        guard AXValueGetValue(list[0] as! AXValue, .cfRange, &caret), caret.length == 0,
-              caret.location >= 0, caret.location <= total else { return nil }
+        guard AXValueGetValue(list[0] as! AXValue, .cfRange, &caret) else { return failed("range") }
+        // A selection replaces text; the caret is unknown for this rule. Not a failure.
+        guard caret.length == 0 else { return nil }
+        guard caret.location >= 0, caret.location <= total else { return failed("bounds") }
+        if caret.location == 0, total > 0, isShowingPlaceholder(total: total) { return CaretNeighbors(before: nil, after: nil) }
         // Four UTF-16 units before cover two surrogate pairs; two after cover one.
         let start = max(0, caret.location - 4)
-        var range = CFRange(location: start, length: min(total, caret.location + 2) - start)
+        let range = CFRange(location: start, length: min(total, caret.location + 2) - start)
         guard range.length > 0 else { return CaretNeighbors(before: nil, after: nil) }
-        let parameter = AXValueCreate(.cfRange, &range)!
-        var value: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
-                                                         parameter, &value) == .success,
-              let text = value as? String, text.utf16.count == range.length else { return nil }
+        guard let text = string(in: range) else { return failed("string") }
+        guard text.utf16.count == range.length else { return failed("string-length") }
         let units = Array(text.utf16), split = caret.location - start
         let preceding = String(utf16CodeUnits: Array(units[..<split]), count: split)
         return CaretNeighbors(before: preceding.last,
                               after: String(utf16CodeUnits: Array(units[split...]), count: units.count - split).first,
                               previous: preceding.count > 1 ? preceding.dropLast().last : nil)
+    }
+
+    private func string(in range: CFRange) -> String? {
+        var range = range
+        let parameter = AXValueCreate(.cfRange, &range)!
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(field, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         parameter, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    /// Chromium includes CSS placeholder text (Tiptap/ProseMirror `::before`) in an empty editor's AX text,
+    /// so an empty field reads as the placeholder with the caret before it.
+    private func isShowingPlaceholder(total: Int) -> Bool {
+        var values: CFArray?
+        let names = [kAXPlaceholderValueAttribute, kAXDescriptionAttribute, kAXTitleAttribute] as CFArray
+        guard AXUIElementCopyMultipleAttributeValues(field, names, [], &values) == .success,
+              let list = values as? [AnyObject] else { return false }
+        let labels = list.compactMap { $0 as? String }.filter { (0...1).contains(total - $0.utf16.count) }
+        guard !labels.isEmpty, let text = string(in: CFRange(location: 0, length: total)) else { return false }
+        return Self.showsOnlyPlaceholder(text, labels: labels)
+    }
+
+    /// The whole AX text is a label (placeholder, description or title), with at most a trailing newline.
+    static func showsOnlyPlaceholder(_ text: String, labels: [String]) -> Bool {
+        let shown = text.hasSuffix("\n") ? String(text.dropLast()) : text
+        return !shown.isEmpty && labels.contains(shown)
     }
 
     /// AX uses screen coordinates with a top-left origin. Called only on the candidate worker.
