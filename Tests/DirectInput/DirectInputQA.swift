@@ -147,19 +147,24 @@ private final class Harness {
     var caretReads = 0
     /// A host that has not yet applied the keys already sent.
     var laggingCaret: DirectFocus.CaretNeighbors?
+    /// A host whose AX answers too late for the key callback but in time for a worker.
+    var caretSlow = false
+    var laterCaretReads = 0
     var selection: NSRange {
         get { editor!.selectedRange() }
         set { editor!.setSelectedRange(newValue) }
     }
     /// Mirrors DirectFocus.caretNeighbors: nil for an unreadable caret or a selection.
-    func caretNeighbors() -> DirectFocus.CaretNeighbors? {
-        caretReads += 1
-        guard caretReadable else { return nil }
+    func caretNeighbors(later: Bool = false) -> DirectFocus.CaretNeighbors? {
+        if later { laterCaretReads += 1 } else { caretReads += 1 }
+        guard caretReadable, later || !caretSlow else { return nil }
         if let laggingCaret { return laggingCaret }
         guard let editor else { return .init(before: text.last, after: nil) }
         let range = editor.selectedRange(), string = editor.string as NSString
         guard range.length == 0 else { return nil }
-        return .init(before: string.substring(to: range.location).last, after: string.substring(from: range.location).first)
+        let preceding = string.substring(to: range.location)
+        return .init(before: preceding.last, after: string.substring(from: range.location).first,
+                     previous: preceding.count > 1 ? preceding.dropLast().last : nil)
     }
     var virtualKeyboardSource: CGEventSource?
     var observerTargetPID: pid_t?
@@ -206,6 +211,7 @@ private final class Harness {
         if reason == .hostBackspace { nativeHostDeletionResets += 1 }
     }, advanceNativeText: { [self] in nativeOutput?.advance(utf16: $0) },
     readCaret: { [self] _ in caretNeighbors() },
+    readCaretLater: { [self] _ in await MainActor.run { caretNeighbors(later: true) } },
     initialOpenAIRoute: { [self] pid in
         var route = try focusChecks.capture(pid)
         route?.usesOpenAIKeyboardRoute = true
@@ -724,12 +730,13 @@ struct DirectInputQA {
         }
         for (text, caret, length, expected) in [
             ("", 0, 0, DirectFocus.CaretNeighbors(before: nil, after: nil)),
-            ("ab", 2, 0, .init(before: "b", after: nil)),
+            ("ab", 2, 0, .init(before: "b", after: nil, previous: "a")),
             ("a b", 1, 0, .init(before: "a", after: " ")),
-            ("한녕(x)", 3, 0, .init(before: "(", after: "x")),
+            ("한녕(x)", 3, 0, .init(before: "(", after: "x", previous: "녕")),
             ("x👍y", 1, 0, .init(before: "x", after: "👍")),
-            ("x👍y", 3, 0, .init(before: "👍", after: "y")),
-            ("line\nnext", 4, 0, .init(before: "e", after: "\n")),
+            ("x👍y", 3, 0, .init(before: "👍", after: "y", previous: "x")),
+            ("👍👍", 4, 0, .init(before: "👍", after: nil, previous: "👍")),
+            ("line\nnext", 4, 0, .init(before: "e", after: "\n", previous: "n")),
         ] as [(String, Int, Int, DirectFocus.CaretNeighbors?)] {
             view.string = text
             view.setSelectedRange(NSRange(location: caret, length: length))
@@ -911,6 +918,59 @@ struct DirectInputQA {
             try expect(h, "so(\"\")", caret: 6, "The closers were not stepped over after a word decision")
         }
         print("PASS auto-close coexists with Hangul composition and late word decisions")
+
+        func settleCloser(_ h: Harness) async throws {
+            for _ in 0..<50 {
+                try await Task.sleep(for: .milliseconds(2))
+                if h.wakeCount > 0 { break }
+            }
+            h.flushWake()
+        }
+        do {
+            // Reported 2026-12-11: after VS Code, Orca answered AX in 30-139 ms and ( stayed single.
+            let h = harness()
+            h.caretSlow = true
+            press(h, "(")
+            try expect(h, "(", caret: 1, "A slow caret held the opener")
+            try await settleCloser(h)
+            try expect(h, "()", caret: 1, "A caret that answered after the key callback did not get its closer")
+            press(h, ")")
+            try expect(h, "()", caret: 2, "A late closer was not stepped over")
+            h.input.reset(); h.text = ""
+            press(h, "("); press(h, "1")
+            try await settleCloser(h)
+            try expect(h, "(1", caret: 2, "A late closer landed after a newer key")
+            h.input.reset(); h.text = "abc"
+            press(h, "\"")
+            try await settleCloser(h)
+            try expect(h, "abc\"", caret: 4, "A late read closed a quote after a letter")
+            h.input.reset(); h.text = "x"; h.selection = NSRange(location: 0, length: 0)
+            press(h, "(")
+            try await settleCloser(h)
+            try expect(h, "(x", caret: 1, "A late read closed before attached text")
+        }
+        do {
+            let h = harness()
+            let normal = try h.focusChecks.capture(h.pid)!
+            let field = AXUIElementCreateApplication(h.pid + 7)
+            let unreadable = DirectFocus(pid: h.pid, field: field, window: field, commands: .keyBindings)
+            press(h, "(")
+            try expect(h, "()", caret: 1, "The first app did not auto-close")
+            h.input.updateRoute(unreadable, known: true); h.caretReadable = false; h.text = ""
+            press(h, "(")
+            try await settleCloser(h)
+            try expect(h, "(", caret: 1, "An app without a readable caret was auto-closed")
+            h.input.updateRoute(normal, known: true); h.caretReadable = true; h.text = ""
+            press(h, "(")
+            try expect(h, "()", caret: 1, "Auto-close stayed off after returning from an app without a readable caret")
+            h.input.updateRoute(unreadable, known: true); h.caretReadable = false; h.text = ""
+            press(h, "(")
+            h.input.updateRoute(normal, known: true); h.caretReadable = true; h.caretSlow = true; h.text = ""
+            press(h, "(")
+            try await settleCloser(h)
+            try expect(h, "()", caret: 1, "A slow first read after returning did not auto-close")
+        }
+        print("PASS auto-close after a slow caret read closes once no newer key arrived, and works again after an app without a readable caret")
     }
 
     @MainActor static func run() async throws {

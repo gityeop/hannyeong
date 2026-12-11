@@ -245,23 +245,26 @@ struct DirectFocus {
     struct CaretNeighbors: Equatable {
         let before: Character?
         let after: Character?
+        /// The character before `before`.
+        var previous: Character? = nil
     }
 
-    /// Returns nil when the field does not report its caret and text, or when text is selected.
-    /// Runs inside the key tap for bracket and quote keys only, so the AX timeout is short.
-    func caretNeighbors() -> CaretNeighbors? {
-        AXUIElementSetMessagingTimeout(field, 0.03)
+    /// Returns nil when the field does not report its caret and text in time, or when text is selected.
+    /// The key tap uses the short default; a worker may wait longer.
+    func caretNeighbors(timeout: Float = 0.03) -> CaretNeighbors? {
+        AXUIElementSetMessagingTimeout(field, timeout)
         defer { AXUIElementSetMessagingTimeout(field, 0.1) }
-        var selected: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &selected) == .success,
-              let selected, CFGetTypeID(selected) == AXValueGetTypeID() else { return nil }
+        var values: CFArray?
+        let names = [kAXSelectedTextRangeAttribute, kAXNumberOfCharactersAttribute] as CFArray
+        guard AXUIElementCopyMultipleAttributeValues(field, names, [], &values) == .success,
+              let list = values as? [AnyObject], list.count == 2,
+              CFGetTypeID(list[0]) == AXValueGetTypeID(), AXValueGetType(list[0] as! AXValue) == .cfRange,
+              let total = (list[1] as? NSNumber)?.intValue else { return nil }
         var caret = CFRange()
-        guard AXValueGetValue(selected as! AXValue, .cfRange, &caret), caret.length == 0, caret.location >= 0 else { return nil }
-        var count: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(field, kAXNumberOfCharactersAttribute as CFString, &count) == .success,
-              let total = (count as? NSNumber)?.intValue, caret.location <= total else { return nil }
-        // Two UTF-16 units on each side cover one surrogate pair.
-        let start = max(0, caret.location - 2)
+        guard AXValueGetValue(list[0] as! AXValue, .cfRange, &caret), caret.length == 0,
+              caret.location >= 0, caret.location <= total else { return nil }
+        // Four UTF-16 units before cover two surrogate pairs; two after cover one.
+        let start = max(0, caret.location - 4)
         var range = CFRange(location: start, length: min(total, caret.location + 2) - start)
         guard range.length > 0 else { return CaretNeighbors(before: nil, after: nil) }
         let parameter = AXValueCreate(.cfRange, &range)!
@@ -270,8 +273,10 @@ struct DirectFocus {
                                                          parameter, &value) == .success,
               let text = value as? String, text.utf16.count == range.length else { return nil }
         let units = Array(text.utf16), split = caret.location - start
-        return CaretNeighbors(before: String(utf16CodeUnits: Array(units[..<split]), count: split).last,
-                              after: String(utf16CodeUnits: Array(units[split...]), count: units.count - split).first)
+        let preceding = String(utf16CodeUnits: Array(units[..<split]), count: split)
+        return CaretNeighbors(before: preceding.last,
+                              after: String(utf16CodeUnits: Array(units[split...]), count: units.count - split).first,
+                              previous: preceding.count > 1 ? preceding.dropLast().last : nil)
     }
 
     /// AX uses screen coordinates with a top-left origin. Called only on the candidate worker.
