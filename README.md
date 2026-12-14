@@ -2,6 +2,19 @@
 
 **한녕**은 ‘한영키 이제는 안녕’를 줄인 말로 Mac에서 두벌식 키를 그대로 치면 문맥에 따라 한글·영어·혼합어로 자동 확정하는 InputMethodKit 입력기입니다. 판별은 앱에 들어 있는 로컬 모델이 이 Mac 안에서 합니다.
 
+[![Release](https://img.shields.io/github/v/release/gityeop/hannyeong)](https://github.com/gityeop/hannyeong/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/gityeop/hannyeong/total)](https://github.com/gityeop/hannyeong/releases)
+[![License](https://img.shields.io/github/license/gityeop/hannyeong)](LICENSE)
+
+[English guide](README.en.md) · [Roadmap](https://github.com/gityeop/hannyeong/issues/52) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## 입력과 호환성
+
+`dkssud`를 입력하면 `안녕`으로 조합됩니다. 영어로 쓴 단어는 공백을 입력할 때 문맥에 따라 영어로 바뀝니다.
+
+- [0.4.30](https://github.com/gityeop/hannyeong/releases/tag/v0.4.30)에서 Keynote·Pages·Numbers의 한글 입력을 개선했습니다. 이 앱들에서는 단어를 마칠 때 언어를 판별하며 앞 단어 자동 교정은 꺼집니다.
+- [암호 입력창 전환 문제](https://github.com/gityeop/hannyeong/issues/29)의 제보와 처리 과정을 확인할 수 있습니다.
+
 ## 설치
 
 [Releases](https://github.com/gityeop/hannyeong/releases/latest)에서 `Hannyeong-<버전>-arm64.pkg`를 내려받아 엽니다. 설치 프로그램은 Apple 공증을 받았고, 관리자 암호 없이 이 사용자 계정의 `~/Library/Input Methods`에 설치합니다.
@@ -45,6 +58,10 @@ open "$HOME/Library/Input Methods/Hannyeong.app" --args --settings
 - **진단 로그에는 입력 내용을 남기지 않습니다.**
 - **사용 데이터를 수집하지 않습니다.** 분석 도구나 원격 수집 기능이 없습니다.
 - **통계는 이 Mac에만 남습니다.** 설정 → 통계의 기록은 날짜별·앱별 횟수(자동 전환, 앞 단어 교정, 오른쪽 ⌘ 전환·교정, 선택 영역 변환)만 `~/Library/Application Support/Hannyeong/usage-stats.json`에 저장합니다. 입력한 글자는 저장하지 않으며, 같은 화면에서 기록을 끄거나 지울 수 있습니다.
+
+## 라이선스
+
+한녕 자체 코드는 [MIT 라이선스](LICENSE)를 따릅니다. 아래 라이브러리에는 각각의 라이선스가 적용됩니다.
 
 ## 포함된 오픈소스
 
