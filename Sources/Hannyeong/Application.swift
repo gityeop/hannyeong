@@ -188,11 +188,26 @@ struct HannyeongApplication {
             do { try setupCommand(argument); exit(0) }
             catch { fputs("Error: \(error.localizedDescription)\n", stderr); exit(1) }
         }
+        let lifecycle = Logger(subsystem: bundleID, category: "Lifecycle")
+        if let option = ServerLock.unknownOption(in: CommandLine.arguments) {
+            lifecycle.error("Unknown option; not starting: \(option, privacy: .public)")
+            fputs("Error: Unknown option: \(option)\n", stderr)
+            exit(2)
+        }
+        let serverLock: ServerLock
+        do {
+            serverLock = try ServerLock.acquire(at: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Hannyeong/server.lock"))
+        } catch {
+            lifecycle.error("Input server not started: \(error.localizedDescription, privacy: .public)")
+            fputs("Error: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.setActivationPolicy(.accessory)
         application.delegate = delegate
         application.run()
-        withExtendedLifetime(delegate) {}
+        withExtendedLifetime((delegate, serverLock)) {}
     }
 }
