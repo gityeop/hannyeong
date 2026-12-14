@@ -73,9 +73,8 @@ actor DirectRuntime {
                                                                         frequencies: frequencies) {
             return (.init(text: entity.text, probabilities: [entity.text: 1]), true)
         }
-        let decision = try await client.decide(raw: raw, before: before, candidates: candidates)
-        return (.init(text: decision.predicted, probabilities: Dictionary(uniqueKeysWithValues:
-            candidates.map { ($0.text, decision.probabilities[$0.id]!) })), false)
+        let decision = try await client.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies)
+        return (.init(text: decision.text, probabilities: decision.probabilities), false)
     }
 
     func correct(_ target: DirectSession.FeedbackTarget, preferred: String) async throws {

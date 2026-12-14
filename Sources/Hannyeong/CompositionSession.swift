@@ -822,15 +822,15 @@ final class CompositionSession {
             }
             return ({ Decided(text: preferred, probabilities: [preferred: 1]) }, false)
         }
+        let frequencies = try wordFrequencies ?? LocalModelService.wordFrequencies()
         if allowsEntity, let entity = try RegisteredEntityReading.match(raw: raw, before: before, separator: separator,
-                candidates: candidates, userNames: entities.names, frequencies: wordFrequencies ?? LocalModelService.wordFrequencies()) {
+                candidates: candidates, userNames: entities.names, frequencies: frequencies) {
             return ({ Decided(text: entity.text, probabilities: [entity.text: 1]) }, true)
         }
         let local = try localClient ?? LocalModelService.client()
         return ({
-            let result = try await local.decide(raw: raw, before: before, candidates: candidates)
-            return Decided(text: result.predicted, probabilities: Dictionary(uniqueKeysWithValues:
-                candidates.map { ($0.text, result.probabilities[$0.id]!) }))
+            let result = try await local.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies)
+            return Decided(text: result.text, probabilities: result.probabilities)
         }, false)
     }
 
