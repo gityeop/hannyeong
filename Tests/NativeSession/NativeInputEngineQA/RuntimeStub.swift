@@ -41,7 +41,7 @@ public struct DirectFailure: Error {
     public func start() throws { enabled = true }
     public func pause() throws { enabled = false }
     public func close() throws { enabled = false }
-    public func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool) {}
+    public func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool, autoClosePairs: Bool = false) {}
     public func recheckInputTarget() {}
     public func resumeAfterSecureInput() {}
     public func dismissCandidates() {}

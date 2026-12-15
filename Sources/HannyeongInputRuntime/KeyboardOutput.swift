@@ -30,6 +30,14 @@ enum KeyboardOutput {
         return result
     }
 
+    /// Moves the caret one character without selecting.
+    static func caretMove(left: Bool, routingEvent: CGEvent, commands: Commands = .keyBindings) throws -> [CGEvent] {
+        if commands == .keyBindings {
+            return try pair(code: left ? 123 : 124, text: left ? "\u{F702}" : "\u{F703}", routingEvent: routingEvent)
+        }
+        return try pair(code: left ? 11 : 3, text: nil, flags: .maskControl, routingEvent: routingEvent)
+    }
+
     private static func pair(code: CGKeyCode, text: String?, flags: CGEventFlags = [], routingEvent: CGEvent) throws -> [CGEvent] {
         let down: CGEvent, up: CGEvent
         if text == nil {
