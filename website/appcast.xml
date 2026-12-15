@@ -3,6 +3,21 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.31</title>
+            <pubDate>Tue, 15 Dec 2026 11:52:55 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>194</sparkle:version>
+            <sparkle:shortVersionString>0.4.31</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.31</h2>
+<ul>
+<li><strong>쌍자음을 칠 때 Shift를 조금 늦게 떼도 한글로 바르게 입력됩니다.</strong> 예전에는 "또"를 치면 "EH", "씨"를 치면 "TL"처럼 영어로 바뀌곤 했습니다.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.31/Hannyeong-0.4.31-arm64.zip" length="53642635" type="application/octet-stream" sparkle:edSignature="hu9SSW+6t5ltUAUw8Cr+Qgz6egnZmljlMFYUnIxNTQ5MKKK8GLIQ6JfmxFZjU+1g0QvJI9a8t+sPbFVb/auTDg=="/>
+        </item>
+        <item>
             <title>0.4.30</title>
             <pubDate>Thu, 10 Dec 2026 09:48:09 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
