@@ -1,4 +1,5 @@
 import AppKit
+import HannyeongInputRuntime
 import os
 
 @MainActor
@@ -27,7 +28,9 @@ final class AppSupport: NSObject {
             do {
                 let local = try LocalModelService.client()
                 _ = try await local.prepare()
+                DiagnosticLog.shared.record("model", ["state": "loaded"])
             } catch {
+                DiagnosticLog.shared.record("model", ["state": "load-failed", "error": .error(error)])
                 reportConfigurationError(error)
             }
         }

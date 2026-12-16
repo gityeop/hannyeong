@@ -1,6 +1,9 @@
 import Foundation
 import HannyeongCore
 
+/// `detail` can quote the keys or the worker's reply, so only the code is logged.
+extension LocalDecisionError: DiagnosticError { public var diagnosticCode: String { code } }
+
 /// Uses Hannyeong's existing candidate builder, correction memory and local worker unchanged.
 actor DirectRuntime {
     static let feedbackScope: CorrectionScope = .always
@@ -41,40 +44,49 @@ actor DirectRuntime {
 
     func decide(_ request: DirectSession.Snapshot) async throws -> DirectSession.Decision {
         if let text = request.manualText {
-            return .boundary(.init(text: text, replacement: nil, next: nil))
+            DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(text), source: "manual")
+            return .boundary(.init(text: text, replacement: nil, next: nil, basis: .init(source: "manual")))
         }
         if reloadCorrections { try reloadMemory() }
         let candidates = try CandidateBuilder.candidates(for: request.raw, includeSplits: true)
         let current = try await reading(raw: request.raw, before: request.before, candidates: candidates,
                                         separator: request.separator, allowsEntity: true)
         guard let separator = request.separator else { return .live(try .init(text: current.reading.text, raw: request.raw)) }
+        DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(current.reading.text), source: current.source)
+        let scores = current.reading.probabilities
+        // One certain reading from the model's path is the lexicon's, not the model's.
+        let basis = DirectBackfill.Basis(source: "\(current.source)" == "model" && scores.count == 1 ? "lexicon" : "\(current.source)",
+            score: scores[current.reading.text], englishScore: scores[request.raw],
+            koreanScore: scores[candidates.first { $0.splitIndex == nil && $0.text != request.raw }?.text ?? ""])
         guard request.backfillEnabled, !current.locksSpelling else {
-            return .boundary(.init(text: current.reading.text, replacement: nil, next: nil))
+            return .boundary(.init(text: current.reading.text, replacement: nil, next: nil, basis: basis))
         }
         let alternate: DirectBackfill.Reading?
         if let recent = request.recent {
             alternate = try await reading(raw: request.raw, before: recent.alternateContext, candidates: candidates,
                                           separator: separator, allowsEntity: false).reading
         } else { alternate = nil }
-        return .boundary(try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator),
-            before: request.before, previous: request.recent, decided: current.reading, alternate: alternate, frequencies: frequencies))
+        var resolution = try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator),
+            before: request.before, previous: request.recent, decided: current.reading, alternate: alternate, frequencies: frequencies)
+        resolution.basis = basis
+        return .boundary(resolution)
     }
 
     private func reading(raw: String, before: String, candidates: [Candidate], separator: String?,
-                         allowsEntity: Bool) async throws -> (reading: DirectBackfill.Reading, locksSpelling: Bool) {
+                         allowsEntity: Bool) async throws -> (reading: DirectBackfill.Reading, locksSpelling: Bool, source: StaticString) {
         if let preferred = memory.preferred(raw: raw, before: before) {
             guard candidates.contains(where: { $0.text == preferred }) else {
                 throw DirectFailure(detail: "The saved correction is not a valid direct-input candidate.")
             }
-            return (.init(text: preferred, probabilities: [preferred: 1]), false)
+            return (.init(text: preferred, probabilities: [preferred: 1]), false, "saved-correction")
         }
         if allowsEntity, let entity = try RegisteredEntityReading.match(raw: raw, before: before, separator: separator,
                                                                         candidates: candidates, userNames: entities.names,
                                                                         frequencies: frequencies) {
-            return (.init(text: entity.text, probabilities: [entity.text: 1]), true)
+            return (.init(text: entity.text, probabilities: [entity.text: 1]), true, "name")
         }
         let decision = try await client.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies)
-        return (.init(text: decision.text, probabilities: decision.probabilities), false)
+        return (.init(text: decision.text, probabilities: decision.probabilities), false, "model")
     }
 
     func correct(_ target: DirectSession.FeedbackTarget, preferred: String) async throws {

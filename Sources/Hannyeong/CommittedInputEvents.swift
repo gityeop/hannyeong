@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import HannyeongInputRuntime
 import os
 
 /// Hold keys before the host receives them. Chromium dispatches raw editing keys even
@@ -123,6 +124,8 @@ final class CommittedInputEvents: @unchecked Sendable {
             activationProcessID = nil
             events.removeAll()
             releasing = false
+            DiagnosticLog.shared.record("event-tap", ["state": type == .tapDisabledByTimeout ? "disabled-by-timeout" : "disabled-by-user-input",
+                                                      "tap": "committed-edit"])
             logger.error("Committed input event tap stopped; timeout=\(type == .tapDisabledByTimeout)")
             if type == .tapDisabledByTimeout, let tap {
                 CGEvent.tapEnable(tap: tap, enable: true)

@@ -1,4 +1,5 @@
 import AppKit
+import HannyeongInputRuntime
 import SwiftUI
 
 @MainActor
@@ -230,7 +231,41 @@ private struct InformationSettingsView: View {
                 .padding(.vertical, 8)
             }
             UpdateSettingsView(updates: .shared)
+            TypingRecordSettingsCard()
             Spacer(minLength: 0)
+        }
+    }
+}
+
+@MainActor
+private struct TypingRecordSettingsCard: View {
+    @AppStorage(TrainingDataRecorder.enabledKey) private var enabled = false
+
+    var body: some View {
+        SettingsCard {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("입력 기록").font(.system(size: 14, weight: .medium))
+                    Text("켜면 한녕으로 입력한 단어와 한영 전환을 이 Mac에만 저장합니다. 암호 입력란은 저장하지 않습니다.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("폴더 열기") {
+                    let directory = TrainingDataRecorder.shared.directory
+                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                             attributes: [.posixPermissions: 0o700])
+                    NSWorkspace.shared.open(directory)
+                }
+                .buttonStyle(SettingsSmallButtonStyle())
+                .focusable(false)
+                Toggle("입력 기록", isOn: $enabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .focusable(false)
+                    .accessibilityIdentifier("typing-record-enabled")
+            }
         }
     }
 }

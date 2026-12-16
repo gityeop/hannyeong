@@ -1,9 +1,11 @@
 import Foundation
 import HannyeongCore
 
-public struct DirectFailure: LocalizedError {
+public struct DirectFailure: LocalizedError, DiagnosticError {
+    /// A fixed sentence, with status codes at most. It reaches the logs, so never put typed text in it.
     public let detail: String
     public var errorDescription: String? { detail }
+    public var diagnosticCode: String { detail }
 }
 
 /// Owns the current word and the bounded, already emitted words eligible for reconsideration.
@@ -53,7 +55,9 @@ struct DirectSession {
     private(set) var revision = 0
     private var koreanStart: Int?
     private var manualCurrent = false
-    private var currentWordID = UUID()
+    private(set) var currentWordID = UUID()
+    /// Changes with every reset: words that share it are each other's context.
+    private(set) var contextID = UUID()
     private var reverseCurrent: (text: String, koreanStart: Int?)?
     private(set) var preferredLanguage: DirectBackfill.Language = .english
     private var languageHistory: [DirectBackfill.Language] = []
@@ -143,6 +147,21 @@ struct DirectSession {
             context = String((word.before + word.text + word.separator).suffix(120))
         }
         return Self.difference(from: target.text + target.separator, to: projection.text + target.separator)
+    }
+
+    /// The word the next boundary decision finishes.
+    var finishingWordID: UUID? { completed.first?.id }
+
+    /// Who chose the text a right Command or correction would change.
+    var feedbackSource: String {
+        let manual = !raw.isEmpty ? manualCurrent : completed.last.map { $0.manualText != nil } ?? (lastWord?.alternate != nil)
+        return manual ? "language_shortcut" : raw.isEmpty && completed.isEmpty ? "automatic_or_memory" : "live"
+    }
+
+    /// Words the host shows that no boundary decision will finish once the context is left.
+    var unfinishedWords: [(id: UUID, raw: String, text: String, separator: String, manual: Bool)] {
+        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil) } +
+            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent)])
     }
 
     /// The separator has already reached the host. Only analysis records wait, never keys.
@@ -275,6 +294,7 @@ struct DirectSession {
     }
 
     mutating func reset() {
+        contextID = UUID()
         raw = ""
         displayed = ""
         context = ""

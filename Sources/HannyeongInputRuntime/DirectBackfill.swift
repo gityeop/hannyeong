@@ -28,6 +28,14 @@ enum DirectBackfill {
         let replacement: String?
         let next: State?
         var confirmedLanguage: Language? = nil
+        var basis: Basis? = nil
+    }
+    /// How the word was read, for the typing record.
+    struct Basis: Equatable {
+        let source: String
+        var score: Double?
+        var englishScore: Double?
+        var koreanScore: Double?
     }
 
     // Kept identical to CompositionSession.Backfill; model probabilities are not measured accuracy.

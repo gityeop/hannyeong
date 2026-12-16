@@ -1,6 +1,7 @@
 import AppKit
 import InputMethodKit
 import HannyeongCore
+import HannyeongInputRuntime
 import os
 
 /// Raw keys stay available until a word is decided and committed in its boundary event.
@@ -328,8 +329,47 @@ final class CompositionSession {
         logDiagnostic("session_deactivated")
     }
 
+    /// Canvas editors and games expose no text field, so only the canvas editors, which have no
+    /// password field either, skip the field check.
+    private func recordTraining(_ kind: TrainingEvent.Kind, id: UUID, raw: String, selected: String?, configure: (inout TrainingEvent) -> Void) {
+        guard !raw.isEmpty, TrainingDataRecorder.shared.isEnabled else { return }
+        var event = TrainingEvent(kind)
+        event.conversionID = id.uuidString
+        event.sessionID = diagnosticID
+        event.appBundleID = statsApp
+        event.raw = raw
+        event.selected = selected
+        event.mode = selected.map { TrainingDataRecorder.mode(of: $0, raw: raw) }
+        configure(&event)
+        TrainingDataRecorder.shared.record(event, verifyField: !MarkedTextHost.isCanvasEditor(hostBundleID))
+    }
+
+    private func recordPending(source: String, end: String, text: (String) throws -> String) rethrows {
+        for word in words + [Word(raw: raw, separator: "")] {
+            let selected = word.raw.isEmpty ? "" : try text(word.raw)
+            recordTraining(.word, id: word.id, raw: word.raw, selected: selected) {
+                $0.separator = word.separator; $0.source = source; $0.end = end
+            }
+        }
+    }
+
+    private func recordChange(_ kind: TrainingEvent.Kind, of target: Feedback, selected: String?, candidates: [String]? = nil) {
+        recordTraining(kind, id: target.conversionID, raw: target.raw, selected: selected) {
+            $0.before = target.before
+            $0.previous = target.rejected
+            switch target.source {
+            case .automaticOrMemory: $0.previousSource = "automatic_or_memory"
+            case .inlinePreview: $0.previousSource = "inline_preview"
+            case .languageShortcut: $0.previousSource = "language_shortcut"
+            case .correction: $0.previousSource = "correction"
+            }
+            $0.candidates = candidates
+        }
+    }
+
     func commitRaw() {
         logDiagnostic("commit_raw_before_clear")
+        recordPending(source: "manual", end: "escape") { $0 }
         let text = rawText
         words.removeAll()
         reconsideration = nil
@@ -347,6 +387,7 @@ final class CompositionSession {
         if lastCommit != nil || !rawText.isEmpty { logDiagnostic("commit_hangul_before_clear") }
         do {
             let text = try previewText()
+            try recordPending(source: "preview-setting", end: "context-left", text: preview)
             words.removeAll()
             reconsideration = nil
             raw = ""
@@ -374,6 +415,11 @@ final class CompositionSession {
                 // Replace the owned marked text before sending anything to the terminal's PTY.
                 try commitWords([alternate], source: .languageShortcut)
                 lastCommit?.languageAlternative = pending.selected
+                if let word = lastCommit {
+                    recordChange(.languageToggle, of: Feedback(conversionID: word.id, raw: word.raw, before: word.before,
+                        rejected: pending.selected, separator: "", range: word.range, expectedText: pending.text, source: .inlinePreview),
+                        selected: word.selected)
+                }
                 UsageStats.shared.record(.commandToggle, app: statsApp)
                 logDiagnostic("toggle_complete")
                 return
@@ -390,9 +436,10 @@ final class CompositionSession {
                 return
             }
             logDiagnostic("toggle_target_ready")
-            try validateFeedback(Feedback(conversionID: previous.id, raw: previous.raw, before: previous.before,
-                                          rejected: previous.selected, separator: previous.separator,
-                                          range: previous.range, expectedText: previous.text, source: previous.source))
+            let target = Feedback(conversionID: previous.id, raw: previous.raw, before: previous.before,
+                                  rejected: previous.selected, separator: previous.separator,
+                                  range: previous.range, expectedText: previous.text, source: previous.source)
+            try validateFeedback(target)
             let alternate = try previous.languageAlternative ??
                 (previous.selected == previous.raw ? HangulComposer.compose(previous.raw) : previous.raw)
             let conversion = Conversion(id: previous.id, raw: previous.raw, selected: alternate, separator: previous.separator,
@@ -405,6 +452,7 @@ final class CompositionSession {
             contextSelection = client.selectedRange()
             lastCommit = conversion
             feedback = nil
+            recordChange(.languageToggle, of: target, selected: alternate)
             UsageStats.shared.record(.commandToggle, app: statsApp)
             logDiagnostic("toggle_complete")
         } catch {
@@ -741,10 +789,12 @@ final class CompositionSession {
         try validateFeedback(target)
         let candidates = try CandidateBuilder.candidates(for: target.raw, includeSplits: true)
         feedback = target
+        recordChange(.correctionRequested, of: target, selected: nil, candidates: candidates.map(\.text))
         return candidates
     }
 
     func cancelFeedback() {
+        if let feedback { recordChange(.correctionCancelled, of: feedback, selected: nil) }
         feedback = nil
     }
 
@@ -769,6 +819,7 @@ final class CompositionSession {
         onPreview?(nil)
         client.insertText(text, replacementRange: target.range)
         UsageStats.shared.record(.candidateCorrection, app: statsApp)
+        recordChange(.correctionSelected, of: target, selected: preferred)
         context = String((target.before + text).suffix(120))
         lastCommit = Conversion(id: target.conversionID, raw: target.raw, selected: preferred, separator: target.separator,
                                 before: target.before,
@@ -1068,7 +1119,13 @@ final class CompositionSession {
         }
         lastCommit = Conversion(id: word.id, raw: word.raw, selected: selected.last!, separator: word.separator,
                                 before: before, range: committedRange, source: source)
-        for text in selected {
+        for (text, word) in zip(selected, committed) {
+            recordTraining(.word, id: word.id, raw: word.raw, selected: text) {
+                $0.separator = word.separator
+                $0.source = source == .automaticOrMemory ? "model" : source == .inlinePreview ? "preview-setting" : "manual"
+            }
+            let chosenBy: StaticString = source == .automaticOrMemory ? "model-or-correction" : source == .inlinePreview ? "preview-setting" : "manual"
+            DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(text), source: chosenBy)
             UsageStats.shared.recordWord(korean: UsageStats.isKorean(text), automatic: source == .automaticOrMemory,
                                          app: statsApp)
         }
@@ -1274,6 +1331,7 @@ final class CompositionSession {
     private func report(_ error: Error, committedEdit: Bool = false) {
         onPreview?(nil)
         let isCommittedEdit = committedEdit || error is CommittedTextSelection.Failure
+        DiagnosticLog.shared.record("composition", ["state": "failed", "app": .bundle(hostBundleID), "error": .error(error)])
         logFailure(error, stage: isCommittedEdit ? "committed_edit_failed" : "composition_failed")
         // Log status/type without sending private typed text or response bodies to diagnostics.
         let failure = error as NSError
@@ -1326,8 +1384,10 @@ private final class ReturnDecision<Value: Sendable>: @unchecked Sendable {
     }
 }
 
-private struct SessionError: LocalizedError {
+private struct SessionError: LocalizedError, DiagnosticError {
+    /// Fixed strings only; this reaches the logs.
     let detail: String
+    var diagnosticCode: String { detail }
     init(_ detail: String) { self.detail = detail }
     var errorDescription: String? { detail }
 }

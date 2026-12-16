@@ -55,6 +55,7 @@ final class NativeInputEngine: NSObject {
                 name: UserDefaults.didChangeNotification, object: nil)
             configure()
             synchronizeSource()
+            DiagnosticLog.shared.record("engine", ["state": "prepared"])
             logger.notice("Shared nonblocking typing engine prepared; no IMK key queue or committed-text confirmation")
         } catch { report(error) }
     }
@@ -67,10 +68,14 @@ final class NativeInputEngine: NSObject {
 
     func handleNative(_ event: NSEvent, output: NativeNotionOutput) -> Bool {
         if IsSecureEventInputEnabled() {
+            recordPassedKey(event)
             deactivateNativeOutput(output)
             return false
         }
-        guard let engine, engine.enabled, let keyboardEvent = event.cgEvent else { return false }
+        guard let engine, engine.enabled, let keyboardEvent = event.cgEvent else {
+            recordPassedKey(event)
+            return false
+        }
         if nativeOutput !== output {
             if let current = nativeOutput { deactivateNativeOutput(current) }
             nativeOutput = output
@@ -78,7 +83,22 @@ final class NativeInputEngine: NSObject {
             logger.notice("Native controller bound for IMK keys; clientOwned=\(output.usesClientRoute) sourcePID=\(keyboardEvent.getIntegerValueField(.eventSourceUnixProcessID)) targetPID=\(keyboardEvent.getIntegerValueField(.eventTargetUnixProcessID))")
         }
         if let owner = output.clientOwner { engine.setNativeClientOwner(owner) }
-        return engine.handleNative(keyboardEvent)
+        let handled = engine.handleNative(keyboardEvent)
+        if !handled { recordPassedKey(event) }
+        return handled
+    }
+
+    /// A letter key that nothing composed: the host types it in English. Which letter is not recorded.
+    func recordPassedKey(_ event: NSEvent, reason known: StaticString? = nil) {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              event.characters?.unicodeScalars.first.map({ $0.isASCII && $0.properties.isAlphabetic }) == true else { return }
+        let reason: StaticString
+        if let known { reason = known }
+        else if engine == nil { reason = "engine-not-prepared" }
+        else if failed { reason = "typing-stopped-after-error" }
+        else if waitingForKeyboardAccess { reason = "no-accessibility-permission" }
+        else { reason = engine!.passedKeyReason }
+        DiagnosticLog.shared.record("passed-key", ["reason": .code(reason)])
     }
 
     func commitNativeComposition(_ output: NativeNotionOutput) {
@@ -113,6 +133,7 @@ final class NativeInputEngine: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.failed = false
+            DiagnosticLog.shared.record("input-source", ["selected": .system(TypingEngine.currentSourceID)])
             self.synchronizeSource()
         }
     }
@@ -137,6 +158,7 @@ final class NativeInputEngine: NSObject {
                     guard TypingEngine.hasKeyboardAccess else {
                         if !waitingForKeyboardAccess {
                             logger.error("Accessibility permission is required for native typing")
+                            DiagnosticLog.shared.record("engine", ["state": "no-accessibility-permission"])
                         }
                         waitingForKeyboardAccess = true
                         return
@@ -157,6 +179,8 @@ final class NativeInputEngine: NSObject {
 
     private func report(_ error: Error) {
         failed = true
+        // Typing stays off, and so in English, until the input source changes.
+        DiagnosticLog.shared.record("engine", ["state": "stopped-after-error", "error": .error(error)])
         if let failure = error as? DirectFailure { logger.error("Native typing error: \(failure.detail, privacy: .public)") }
         else if let failure = error as? NativeSheetReplacement.Failure {
             logger.error("Native save-field replacement failed: \(failure.localizedDescription, privacy: .public)")

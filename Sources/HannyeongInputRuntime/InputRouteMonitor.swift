@@ -21,6 +21,13 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
         case invalidated
     }
 
+    private struct RouteNote: Equatable {
+        let pid: pid_t?
+        let activePID: pid_t?
+        let blocked: DirectFocus.Blocked?
+        let menu: Bool
+    }
+
     private struct ProbeTiming {
         var keyboardSourcesUs: UInt64 = 0
         var focusUs: UInt64 = 0
@@ -44,6 +51,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
     private var stopped = true
     private var menuDepth = 0
     private var lastTextRoute: Bool?
+    private var lastRouteNote: RouteNote?
     private var activePID: pid_t?
     private var foreignKeyboardPID: pid_t?
     private var textTarget: DirectFocus?
@@ -207,9 +215,12 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
                         lastTextRoute = isText
                     }
                     textTarget = target
+                    noteRoute(focus.pid, blocked: focus.blocked, menu: focus.target != nil && target == nil)
                     changed(target, true, keyboardPIDs)
                 case .failure(let error):
                     logProbe("failed")
+                    lastRouteNote = nil
+                    DiagnosticLog.shared.record("route", ["result": "inspection-failed", "active": .app(activePID), "error": .error(error)])
                     if let failure = error as? DirectFocus.RouteError { logger.error("Input route inspection failed: \(failure.detail, privacy: .public) id=\(epoch)") }
                     else if let failure = error as? DirectFailure { logger.error("Input route inspection failed: \(failure.detail, privacy: .public) id=\(epoch)") }
                     else { logger.error("Input route inspection failed: \(String(describing: error), privacy: .private) id=\(epoch)") }
@@ -277,6 +288,25 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Whether the focused element can be composed in, and if not, why keys pass through as English.
+    private func noteRoute(_ pid: pid_t?, blocked: DirectFocus.Blocked?, menu: Bool) {
+        let note = RouteNote(pid: pid, activePID: activePID, blocked: blocked, menu: menu)
+        guard lastRouteNote != note else { return }
+        lastRouteNote = note
+        let result: DiagnosticValue
+        var role: String?
+        switch blocked {
+        case nil: result = menu ? "menu-open" : "text-field"
+        case .noFocusedElement: result = "no-focused-element"
+        case .otherProcess: result = "other-process-focused"
+        case .notTextField(let name): result = "not-a-text-field"; role = name
+        case .disabledField: result = "disabled-field"
+        case .passwordField: result = "password-field"
+        case .otherKeyboardOwner: result = "other-keyboard-owner"
+        }
+        DiagnosticLog.shared.record("route", ["result": result, "role": .system(role), "focus": .app(pid), "active": .app(activePID)])
+    }
+
     private func received(_ name: String, element: AXUIElement) {
         guard !stopped else { return }
         if name == kAXUIElementDestroyedNotification {
@@ -290,6 +320,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
             menuDepth += 1
             if lastTextRoute != false { logger.notice("Input route classified; text=false menu=true") }
             lastTextRoute = false
+            noteRoute(activePID, blocked: nil, menu: true)
             generation += 1
             textTarget = nil
             changed(nil, true, systemKeyboardPIDs)

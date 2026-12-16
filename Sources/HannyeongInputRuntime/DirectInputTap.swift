@@ -34,6 +34,9 @@ final class DirectInputTap {
     private let convertSelection: () -> Bool?
     private let latencyLogger: Logger
     private var lastRoutingState: String?
+    /// The last key route written to the diagnostic log, and the letters and other keys it has taken since.
+    private var loggedRoute: (state: String, target: Int64, keys: Int)?
+    private var decisionStarted: TimeInterval = 0
     private var observedFirstCommand = false
     private var liveDetection = true
     private var fixedLanguage: DirectBackfill.Language?
@@ -76,6 +79,7 @@ final class DirectInputTap {
     private var previousSource: String?
     private let preferencesQueue = DispatchQueue(label: "com.yeop.HannyeongDirectPrototype.Preferences", qos: .utility)
     private(set) var enabled = false
+    var recorder = TrainingDataRecorder.shared
     var systemKeyboardPIDs: Set<Int64> = []
     var openAIKeyboardPID: pid_t?
     var clientOwnedPID: pid_t? {
@@ -218,8 +222,11 @@ final class DirectInputTap {
         session.setInitialLanguage(language)
         enabled = true
         lastRoutingState = nil
+        loggedRoute = nil
         observedFirstCommand = false
         functionKeysHeld.removeAll()
+        DiagnosticLog.shared.record("typing", ["state": "on", "source": .system(previous),
+                                               "startsIn": language == .korean ? "korean" : "english"])
         changed(true)
     }
 
@@ -232,8 +239,10 @@ final class DirectInputTap {
     }
 
     func pause() throws {
+        if enabled { DiagnosticLog.shared.record("typing", ["state": "off"]) }
         enabled = false
         reset()
+        recorder.flushSoon()
         consumed.removeAll()
         functionKeysHeld.removeAll()
         changed(false)
@@ -257,7 +266,8 @@ final class DirectInputTap {
     }
 
     /// Focus/navigation invalidates old corrections. Host commands are never retained.
-    func reset(afterHostKey event: CGEvent? = nil) {
+    func reset(afterHostKey event: CGEvent? = nil, end: String = "context-left") {
+        recordUnfinishedWords(end: end)
         cancelRightCommand()
         closeFeedback()
         generation += 1
@@ -280,6 +290,56 @@ final class DirectInputTap {
         openAIKeyboardIsElsewhere = false
         unclassifiedForeignWordPID = nil
         previewChanged("", "")
+    }
+
+    private var hostApp: String? {
+        textRoute?.hostBundleID ?? nativeClientOwner?.rawValue ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+
+    private func trainingEvent(_ kind: TrainingEvent.Kind, word: UUID?) -> TrainingEvent {
+        var event = TrainingEvent(kind)
+        event.conversionID = word?.uuidString
+        event.sessionID = session.contextID.uuidString
+        event.appBundleID = hostApp
+        return event
+    }
+
+    /// The last word before Return, a click or a focus change has no boundary decision. It is recorded
+    /// only when a decision already confirmed this field, so letters that followed the focus into
+    /// another field, such as a password field, are left out.
+    private func recordUnfinishedWords(end: String) {
+        guard recorder.isEnabled, nativeClientRoute || (focus != nil && !routeChecking) else { return }
+        for word in session.unfinishedWords {
+            var event = trainingEvent(.word, word: word.id)
+            event.raw = word.raw
+            event.selected = word.text
+            event.separator = word.separator
+            event.mode = TrainingDataRecorder.mode(of: word.text, raw: word.raw)
+            event.source = word.manual || end == "escape" ? "manual" : "live"
+            event.end = end
+            recorder.record(event)
+        }
+    }
+
+    /// A change the user made to a word: what it was, who chose that, and what it became.
+    private func recordChange(_ kind: TrainingEvent.Kind, of target: DirectSession.FeedbackTarget, source: String,
+                              selected: String?, candidates: [String]? = nil) {
+        guard recorder.isEnabled else { return }
+        var event = trainingEvent(kind, word: target.wordID)
+        event.raw = target.raw
+        event.before = target.before
+        event.previous = target.text
+        event.previousSource = source
+        event.selected = selected
+        event.mode = selected.map { TrainingDataRecorder.mode(of: $0, raw: target.raw) }
+        event.candidates = candidates
+        recorder.record(event)
+    }
+
+    private func recordDelete(_ modifiers: CGEventFlags) {
+        guard recorder.isEnabled, nativeClientRoute || (textRoute != nil && !routeChecking) else { return }
+        recorder.recordDelete(unit: modifiers.contains(.maskCommand) ? "line" : modifiers.contains(.maskAlternate) ? "word" : "character",
+                              conversionID: session.feedbackTarget?.wordID, sessionID: session.contextID, app: hostApp)
     }
 
     func dismissCandidates() { closeFeedback(); requestDecision() }
@@ -383,6 +443,8 @@ final class DirectInputTap {
 
     private func handleTapDisabled(_ type: CGEventType, tap: CFMachPort?, name: String) {
         guard enabled else { return }
+        DiagnosticLog.shared.record("event-tap", ["state": type == .tapDisabledByTimeout ? "disabled-by-timeout" : "disabled-by-user-input",
+                                                  "tap": tap === self.tap ? "keyboard" : "command-observer"])
         guard type == .tapDisabledByTimeout else {
             stop(DirectFailure(detail: "The system disabled the \(name)."))
             return
@@ -397,6 +459,7 @@ final class DirectInputTap {
             invalidateRoute()
             refreshRoute(.routeChanged)
             latencyLogger.notice("Event tap resumed; tap=\(name, privacy: .public)")
+            DiagnosticLog.shared.record("event-tap", ["state": "resumed"])
         } catch { stop(error) }
     }
 
@@ -414,7 +477,7 @@ final class DirectInputTap {
 
     private func traceRouting(_ type: CGEventType, _ event: CGEvent) {
         guard enabled, type == .keyDown else { return }
-        let state: String
+        let state: StaticString
         if isSoftwareText(event) { state = "software-text" }
         else if IsSecureEventInputEnabled() { state = "secure-input" }
         else if event.getIntegerValueField(.eventTargetUnixProcessID) > 0,
@@ -424,9 +487,25 @@ final class DirectInputTap {
         else if passthroughWord { state = "unowned-word" }
         else if routeChecking { state = "checking-route" }
         else { state = "composing" }
-        guard lastRoutingState != state else { return }
-        lastRoutingState = state
-        latencyLogger.notice("Typing route state=\(state, privacy: .public) known=\(self.routeKnown) checking=\(self.routeChecking) sourcePID=\(event.getIntegerValueField(.eventSourceUnixProcessID)) targetPID=\(event.getIntegerValueField(.eventTargetUnixProcessID)) routePID=\(self.textRoute?.pid ?? 0) sheet=\(self.textRoute?.sheet != nil)")
+        let name = "\(state)", target = event.getIntegerValueField(.eventTargetUnixProcessID)
+        if loggedRoute?.state == name, loggedRoute?.target == target { loggedRoute!.keys += 1 }
+        else {
+            DiagnosticLog.shared.record("keys", ["state": .code(state), "target": .app(pid_t(exactly: target)),
+                                                 "from": .app(pid_t(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))),
+                                                 "previousKeys": .number(loggedRoute?.keys ?? 0)])
+            loggedRoute = (name, target, 1)
+        }
+        guard lastRoutingState != name else { return }
+        lastRoutingState = name
+        latencyLogger.notice("Typing route state=\(name, privacy: .public) known=\(self.routeKnown) checking=\(self.routeChecking) sourcePID=\(event.getIntegerValueField(.eventSourceUnixProcessID)) targetPID=\(event.getIntegerValueField(.eventTargetUnixProcessID)) routePID=\(self.textRoute?.pid ?? 0) sheet=\(self.textRoute?.sheet != nil)")
+    }
+
+    /// Why a key that reached the input controller was not composed here.
+    var passedKeyReason: StaticString {
+        if IsSecureEventInputEnabled() { return "secure-input" }
+        guard enabled, let tap else { return "typing-off" }
+        if !CGEvent.tapIsEnabled(tap: tap) { return "event-tap-disabled" }
+        return "passed-by-event-tap"
     }
 
     private var usesNativeText: Bool { nativeClientRoute || (!managesInputSource && textRoute?.hostBundleID == "notion.id") }
@@ -513,6 +592,7 @@ final class DirectInputTap {
         if KeyboardInput.isFunctionKey(code) {
             return Unmanaged.passUnretained(event)
         }
+        if type == .keyDown, code == 51 { recordDelete(modifiers) }
         let targetPID = event.getIntegerValueField(.eventTargetUnixProcessID)
         if let openAIKeyboardPID, let target = pid_t(exactly: targetPID), target > 0,
            type == .keyDown || type == .flagsChanged {
@@ -581,7 +661,9 @@ final class DirectInputTap {
                         let letters = KeyboardInput.isWordKey(text)
                         if letters {
                             try rememberRoute(event)
+                            let began = session.raw.isEmpty
                             session.recordPassedLetters(text)
+                            if began { recorder.wordBegan(session.currentWordID, host: textRoute?.pid) }
                             if nativeClient { advanceNativeText(text.utf16.count) }
                         }
                         else if !session.raw.isEmpty, !text.isEmpty {
@@ -748,13 +830,17 @@ final class DirectInputTap {
             return false
         }
         if code == 53 {
-            if !session.raw.isEmpty { try emit(session.restoreRaw(), proxy) }
-            reset()
+            if !session.raw.isEmpty {
+                let target = session.feedbackTarget!, source = session.feedbackSource
+                try emit(session.restoreRaw(), proxy)
+                if target.text != target.raw { recordChange(.forceOriginal, of: target, source: source, selected: target.raw) }
+            }
+            reset(end: "escape")
             return false
         }
         if [36, 76, 48, 117, 115, 119, 116, 121, 123, 124, 125, 126].contains(code) {
             if code == 36 || code == 76 { try applyBasicDecision(proxy) }
-            reset()
+            reset(end: code == 36 || code == 76 ? "return" : code == 48 ? "tab" : "navigation")
             return false
         }
         let text = try keyboard.text(event)
@@ -762,7 +848,9 @@ final class DirectInputTap {
         if letters {
             try rememberRoute(event)
             if session.raw.isEmpty, let fixedLanguage { session.setInitialLanguage(fixedLanguage) }
+            let began = session.raw.isEmpty
             try emit(session.append(text), proxy)
+            if began { recorder.wordBegan(session.currentWordID, host: textRoute?.pid) }
             requestDecision()
             return true
         }
@@ -815,6 +903,9 @@ final class DirectInputTap {
     }
 
     private func requestDecision() {
+        if modelTask != nil, ProcessInfo.processInfo.systemUptime - decisionStarted > 5 {
+            DiagnosticLog.shared.record("model", ["state": "no-answer-for-5s"])
+        }
         guard enabled, !openAIKeyboardIsElsewhere,
               nativeClientRoute || (textRoute != nil && !routeChecking && !passthroughWord), functionKeysHeld.isEmpty,
               !rightCommand.isPressed, !rightCommand.hasPending, feedbackTarget == nil,
@@ -822,6 +913,7 @@ final class DirectInputTap {
         let request = session.snapshot, epoch = generation, clientOwned = nativeClientRoute
         let decide = self.decide, captureFocus = self.captureFocus, validateFocus = self.validateFocus
         let keyboardPID = textRoute?.keyboardOwnerForFocus ?? textRoute?.pid
+        decisionStarted = ProcessInfo.processInfo.systemUptime
         modelTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             let began = DispatchTime.now().uptimeNanoseconds
@@ -906,12 +998,15 @@ final class DirectInputTap {
         // Selecting text resets the word, so a selection means "convert what I selected".
         if session.raw.isEmpty, let korean = convertSelection() {
             reset()
+            DiagnosticLog.shared.record("right-command", ["action": "selection", "nextWord": korean ? "korean" : "english"])
             // The next word starts in the language the selection was converted to.
             session.setInitialLanguage(korean ? .korean : .english)
             return
         }
-        let previous = session.feedbackTarget.map { $0.text + $0.separator }
+        let changed = session.feedbackTarget, changedSource = session.feedbackSource
+        let previous = changed.map { $0.text + $0.separator }
         if let edit = try session.toggleLanguage() {
+            DiagnosticLog.shared.record("right-command", ["action": "word"])
             #if !DIRECT_INPUT_QA
             UsageStats.shared.record(.commandToggle, app: UsageStats.frontmostApp)
             #endif
@@ -926,12 +1021,14 @@ final class DirectInputTap {
             } else {
                 try emit(edit, proxy)
             }
+            if let changed { recordChange(.languageToggle, of: changed, source: changedSource, selected: session.feedbackTarget?.text) }
         }
         requestDecision()
     }
 
     private func closeFeedback() {
         let visible = !feedbackProjections.isEmpty
+        if visible, let feedbackTarget { recordChange(.correctionCancelled, of: feedbackTarget, source: session.feedbackSource, selected: nil) }
         feedbackTarget = nil
         feedbackProjections.removeAll()
         feedbackFocus = nil
@@ -1014,9 +1111,12 @@ final class DirectInputTap {
             feedbackFocus = focus
             feedbackProjections = projections
             showFeedback(projections.map { $0.text + target.separator }, bounds)
+            recordChange(.correctionRequested, of: target, source: session.feedbackSource, selected: nil, candidates: projections.map(\.text))
         case .selection(let target, let projection, _):
+            let source = session.feedbackSource
             guard feedbackTarget == target, let edit = session.applyFeedback(projection, for: target) else { return }
             try emit(edit, proxy)
+            recordChange(.correctionSelected, of: target, source: source, selected: projection.text)
             #if !DIRECT_INPUT_QA
             UsageStats.shared.record(.candidateCorrection, app: UsageStats.frontmostApp)
             #endif
@@ -1063,8 +1163,27 @@ final class DirectInputTap {
             throw DirectFailure(detail: "The completed-word decision is missing.")
         }
         let previousText = request.recent?.text
+        let wordID = session.finishingWordID
         guard let edit = try session.finish(result, for: request) else { return }
         try emit(edit, proxy)
+        if recorder.isEnabled {
+            var event = trainingEvent(.word, word: wordID)
+            event.raw = request.raw
+            event.selected = result.text
+            event.separator = request.separator
+            event.mode = TrainingDataRecorder.mode(of: result.text, raw: request.raw)
+            event.source = result.basis?.source ?? (request.manualText == nil ? "model" : "manual")
+            event.score = result.basis?.score
+            event.englishScore = result.basis?.englishScore
+            event.koreanScore = result.basis?.koreanScore
+            recorder.record(event)
+            if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
+                var rewrite = trainingEvent(.priorWordRewrite, word: wordID)
+                rewrite.previous = previousText
+                rewrite.selected = String(replacement.dropLast(result.text.count))
+                recorder.record(rewrite)
+            }
+        }
         #if !DIRECT_INPUT_QA
         let app = UsageStats.frontmostApp
         UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil, app: app)

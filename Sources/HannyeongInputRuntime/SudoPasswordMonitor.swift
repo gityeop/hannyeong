@@ -49,6 +49,7 @@ final class SudoPasswordMonitor {
     private func setActive(_ active: Bool) {
         guard self.active != active else { return }
         self.active = active
+        DiagnosticLog.shared.record("sudo-password", ["active": .flag(active)])
         logger.notice("Sudo password state active=\(active)")
         changed()
     }

@@ -391,6 +391,21 @@ private final class Harness {
         } else { continuation.resume(returning: .live(try .init(text: value, raw: request.raw))) }
         try await settle()
     }
+    /// Answers every open request by its keys, keeping unlisted keys as typed, until none follows.
+    func answer(_ readings: [String: String]) async throws {
+        var idle = 0
+        while idle < 4 {
+            guard let request = requests.first?.0 else {
+                idle += 1
+                flushWake()
+                try await Task.sleep(for: .milliseconds(1))
+                continue
+            }
+            idle = 0
+            try await resolve(readings[request.raw] ?? request.raw)
+            flushWake()
+        }
+    }
     func resolveReading(_ decided: DirectBackfill.Reading, alternate: DirectBackfill.Reading?, frequencies: WordFrequencies) async throws {
         try await waitForRequest()
         let (request, continuation) = requests.removeFirst()
@@ -417,9 +432,16 @@ struct DirectInputQA {
     @MainActor static func main() async {
         do {
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
+                try diagnosticRouteChecks()
+                try await typingRecordChecks()
+                try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
                 try await clientCommandDeleteChecks()
                 try await clientOwnedDeliveryChecks()
+                return
+            }
+            if CommandLine.arguments.contains("--typing-record-cost") {
+                try await typingRecordCost()
                 return
             }
             if CommandLine.arguments.contains("--event-tap-recovery") {
@@ -435,6 +457,238 @@ struct DirectInputQA {
             try await run(); print("PASS direct input QA (isolated events only; no event tap, posting, or input-source switch)")
         }
         catch { fputs("Direct input QA failed: \(error)\n", stderr); exit(1) }
+    }
+
+    private struct RecordFixture {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hannyeong-typing-record-" + UUID().uuidString)
+        let suite = "HannyeongTypingRecordQA." + UUID().uuidString
+        let defaults: UserDefaults
+        init(enabled: Bool = true) {
+            defaults = UserDefaults(suiteName: suite)!
+            if enabled { defaults.set(true, forKey: TrainingDataRecorder.enabledKey) }
+        }
+        func remove() {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        func lines() throws -> [TrainingDataRecorder.Line] {
+            guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+            return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "jsonl" }.sorted { $0.path < $1.path }
+                .flatMap { try Data(contentsOf: $0).split(separator: 10).map { try JSONDecoder().decode(TrainingDataRecorder.Line.self, from: $0) } }
+        }
+    }
+
+    /// Typed words, switches and the user's fixes are linked; passwords are not recorded.
+    @MainActor static func typingRecordChecks() async throws {
+        var secure = false, prompt = false
+        func recording(_ fixture: RecordFixture) -> (TrainingDataRecorder, Harness) {
+            let recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, isSecure: { secure }, passwordPrompt: { _ in prompt })
+            recorder.start(appBuild: "1", modelID: "qa-model")
+            let h = Harness()
+            h.focusChecks.hostBundleID = "com.example.Editor"
+            h.input.enableForQA()
+            h.input.recorder = recorder
+            return (recorder, h)
+        }
+        func word(_ h: Harness, _ keys: String, _ text: String) async throws {
+            h.type(keys)
+            try await h.answer([keys: text])
+            h.key(" ")
+            try await h.answer([keys: text])
+        }
+        let fixture = RecordFixture(); defer { fixture.remove() }
+        let (recorder, h) = recording(fixture)
+        try await word(h, "dkssud", "안녕")
+        try await word(h, "so", "so")
+        h.rightTap()
+            try await h.answer([:])
+        h.key("", code: 51); h.key("", code: 51)
+        h.type("rk")
+        try await h.answer(["rk": "가"])
+        h.key("\r", code: 36)
+        recorder.flush()
+        var events = try fixture.lines().map(\.event)
+        try require(events.map(\.kind) == [.word, .word, .languageToggle, .delete, .word] ||
+                    events.map(\.kind) == [.word, .word, .languageToggle, .word, .delete, .word], "Typing record order: \(events.map(\.kind))")
+        try require(events[0].raw == "dkssud" && events[0].selected == "안녕" && events[0].mode == .korean && events[0].autoSwitch == nil,
+                    "The first word was not recorded as Korean")
+        try require(events[1].selected == "so" && events[1].autoSwitch == true && events[1].previousMode == .korean,
+                    "An automatic switch to English was not marked")
+        try require(events[2].conversionID == events[1].conversionID && events[2].previous == "so" && events[2].selected == "내"
+                    && events[2].correctsAutoSwitch == true && events[2].before == "안녕 ", "The user's fix is not linked to the automatic switch")
+        try require(events.first { $0.kind == .delete }?.count == 2, "Backspaces were not counted")
+        try require(events.last?.selected == "가" && events.last?.end == "return", "The word before Return was lost")
+        try require(Set(events.map(\.appBundleID)).count == 1 && events.allSatisfy { !$0.timestamp.isEmpty }, "An event has no app or time")
+
+        // Secure input, a terminal password prompt, an unconfirmed field and the off switch.
+        for (name, prepare) in [("secure input", { secure = true }), ("terminal prompt", { prompt = true })] as [(String, () -> Void)] {
+            let fixture = RecordFixture(); defer { fixture.remove() }
+            let (recorder, h) = recording(fixture)
+            prepare()
+            try await word(h, "gksrmf", "한글")
+            h.rightTap()
+            try await h.answer([:])
+            h.key("", code: 51)
+            h.key("\r", code: 36)
+            recorder.flush()
+            try require(try fixture.lines().allSatisfy { $0.event.raw == nil && $0.event.selected == nil }, "\(name) reached the typing record")
+            secure = false; prompt = false
+        }
+        let moved = RecordFixture(); defer { moved.remove() }
+        let (movedRecorder, movedHost) = recording(moved)
+        movedHost.type("vmffkrm")
+        movedHost.input.beginRouteCheck()
+        movedHost.type("secret")
+        movedHost.input.updateRoute(nil, known: true)
+        movedHost.type("secret")
+        movedRecorder.flush()
+        try require(try moved.lines().isEmpty, "Letters typed into an unconfirmed or password field were recorded")
+        let found = RecordFixture(); defer { found.remove() }
+        let (foundRecorder, foundHost) = recording(found)
+        try await word(foundHost, "gksrmf", "한글")
+        foundRecorder.setSudoPrompt(true)
+        try await word(foundHost, "dkssud", "안녕")
+        foundRecorder.flush()
+        try require(try found.lines().isEmpty, "Words typed at a sudo prompt stayed in the record")
+        let off = RecordFixture(enabled: false); defer { off.remove() }
+        let (offRecorder, offHost) = recording(off)
+        try await word(offHost, "dkssud", "안녕")
+        offRecorder.flush()
+        try require(!offRecorder.isEnabled && !FileManager.default.fileExists(atPath: off.directory.path), "Recording is not off by default")
+        print("PASS typing record: words, automatic switches, linked fixes and Backspace; off by default; secure input, password prompts and unconfirmed fields left out")
+    }
+
+    static func typingRecordFileChecks() throws {
+        let fixture = RecordFixture(); defer { fixture.remove() }
+        let manager = FileManager.default
+        try manager.createDirectory(at: fixture.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        func file(_ name: String) -> URL { fixture.directory.appendingPathComponent(name) }
+        let old = Data("{\"schemaVersion\":1,\"appBuild\":\"103\",\"modelID\":\"m\",\"event\":{\"kind\":\"language_toggle\"}}\n".utf8)
+        try old.write(to: file("events-2026-10-16.jsonl"))
+        let line = Data("{\"appBuild\":\"1\",\"event\":{\"kind\":\"word\"},\"modelID\":\"m\",\"schemaVersion\":2}\n".utf8)
+        for day in ["2026-11-01", "2026-11-02", "2026-11-03"] {
+            // Random bytes keep the compressed size close to the original.
+            let noise = Data((0..<3_000).map { _ in UInt8.random(in: 33...126) })
+            try (line + noise).write(to: file("events-\(day).jsonl"))
+            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file("events-\(day).jsonl").path)
+        }
+        let recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, totalLimit: 6_500,
+                                            isSecure: { false }, passwordPrompt: { _ in false })
+        recorder.start(appBuild: "1", modelID: "qa-model")
+        var event = TrainingEvent(.word); event.raw = "dkssud"; event.selected = "안녕"
+        recorder.record(event)
+        recorder.flush()
+        let names = try manager.contentsOfDirectory(atPath: fixture.directory.path).sorted()
+        try require(names.filter { $0.hasSuffix(".gz") } == ["events-2026-11-02.jsonl.gz", "events-2026-11-03.jsonl.gz"] && names.count == 4,
+                    "Finished days were not compressed, or the oldest was not removed: \(names)")
+        try require(try Data(contentsOf: file("events-2026-10-16.jsonl")) == old, "An earlier version's file changed")
+        for name in names where name != "events-2026-10-16.jsonl" {
+            let mode = try manager.attributesOfItem(atPath: file(name).path)[.posixPermissions] as! Int
+            try require(mode == 0o600, "\(name) is readable by others")
+        }
+
+        var parent: Int32 = 0, child: Int32 = 0
+        try require(openpty(&parent, &child, nil, nil, nil) == 0, "No pseudo-terminal for the password prompt check")
+        defer { close(parent); close(child) }
+        let path = String(cString: ttyname(child))
+        var mode = termios()
+        tcgetattr(child, &mode)
+        let usual = mode
+        try require(!TerminalPasswordPrompt.isPrompt(path), "An ordinary terminal looked like a password prompt")
+        mode.c_lflag &= ~tcflag_t(ECHO)
+        tcsetattr(child, TCSANOW, &mode)
+        try require(TerminalPasswordPrompt.isPrompt(path) && TerminalPasswordPrompt.anyPrompt(), "A hidden line prompt was not recognized")
+        mode = usual
+        mode.c_lflag &= ~tcflag_t(ECHO | ICANON)
+        tcsetattr(child, TCSANOW, &mode)
+        try require(!TerminalPasswordPrompt.isPrompt(path), "A full-screen program looked like a password prompt")
+        print("PASS typing record files: version 1 kept, finished days compressed, size limit, owner-only, terminal prompt detection")
+    }
+
+    /// The same words through the same input path with recording off and on. Prints numbers only.
+    @MainActor static func typingRecordCost() async throws {
+        func usage() -> (cpu: Double, written: UInt64, memory: UInt64) {
+            var info = rusage_info_v4()
+            _ = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+            }
+            var time = timespec(); clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time)
+            return (Double(time.tv_sec) * 1_000 + Double(time.tv_nsec) / 1_000_000, info.ri_diskio_byteswritten, info.ri_phys_footprint)
+        }
+        // The recorder alone, so the harness does not hide its cost.
+        for (host, prompt) in [("editor", { _ in false }), ("terminal", { _ in TerminalPasswordPrompt.anyPrompt() })] as [(String, (pid_t) -> Bool)] {
+            let fixture = RecordFixture(); defer { fixture.remove() }
+            let recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, passwordPrompt: prompt)
+            recorder.start(appBuild: "1", modelID: String(repeating: "a", count: 64))
+            let count = 10_000, before = usage()
+            for _ in 0..<count {
+                let id = UUID()
+                recorder.wordBegan(id, host: 1)
+                var event = TrainingEvent(.word)
+                event.conversionID = id.uuidString; event.sessionID = id.uuidString; event.appBundleID = "com.example.Editor"
+                event.raw = "dkssud"; event.selected = "안녕"; event.separator = " "; event.mode = .korean; event.source = "model"
+                event.score = 0.99; event.englishScore = 0.01; event.koreanScore = 0.99
+                recorder.record(event)
+            }
+            recorder.flush()
+            let after = usage()
+            print(String(format: "recorder host=%@ words=%d cpuUsPerWord=%.0f diskWrittenKB=%llu footprintGrowthMB=%.1f", host, count,
+                         (after.cpu - before.cpu) * 1_000 / Double(count), (after.written - before.written) / 1024,
+                         (Double(after.memory) - Double(before.memory)) / 1_048_576))
+        }
+        let words = 1_500
+        for round in 1...3 {
+            for enabled in [false, true] {
+                let fixture = RecordFixture(enabled: enabled); defer { fixture.remove() }
+                let recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, flushDelay: 30)
+                recorder.start(appBuild: "1", modelID: String(repeating: "a", count: 64))
+                let h = Harness()
+                h.input.enableForQA()
+                h.input.recorder = recorder
+                let before = usage()
+                for index in 0..<words {
+                    let (keys, text) = index % 5 == 4 ? ("chrome", "chrome") : ("dkssud", "안녕")
+                    h.type(keys)
+                    try await h.answer([keys: text])
+                    h.key(" ")
+                    try await h.answer([keys: text])
+                }
+                recorder.flush()
+                let after = usage()
+                let size = enabled ? try fixture.lines().count : 0
+                let bytes = try enabled ? FileManager.default.contentsOfDirectory(at: fixture.directory, includingPropertiesForKeys: [.fileSizeKey])
+                    .reduce(0) { try $0 + ($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) } : 0
+                let keys = h.keyDurations.sorted()
+                print(String(format: "round=%d recording=%@ words=%d cpuMs=%.0f diskWrittenKB=%llu footprintMB=%.1f keyP50us=%.0f keyP99us=%.0f events=%d fileKB=%d",
+                             round, enabled ? "on" : "off", words, after.cpu - before.cpu, (after.written - before.written) / 1024,
+                             Double(after.memory) / 1_048_576, keys[keys.count / 2] * 1e6, keys[keys.count * 99 / 100] * 1e6, size, bytes / 1024))
+            }
+        }
+    }
+
+    /// Letters typed with and without a text field reach the diagnostic log as states, never as text.
+    @MainActor static func diagnosticRouteChecks() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hannyeong-diagnostic-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        DiagnosticLog.shared.open(directory: directory)
+        let h = Harness()
+        h.input.enableForQA()
+        h.type("dkssud")
+        h.input.updateRoute(nil, known: true)
+        h.type("gksrmf")
+        DiagnosticLog.shared.recordWord(korean: false, source: "model")
+        DiagnosticLog.shared.record("model", ["state": "load-failed",
+            "error": .error(LocalDecisionError(detail: "dkssud 안녕", code: "model-worker-error"))])
+        DiagnosticLog.shared.flush()
+        let log = try String(contentsOf: directory.appendingPathComponent("diagnostic.log"), encoding: .utf8)
+        try require(log.contains("keys state=composing") && log.contains("keys state=no-text-route") && log.contains("previousKeys=6"),
+                    "The diagnostic log missed a key route: \(log)")
+        try require(log.contains("word language=english source=model") && log.contains("error=\"model-worker-error\""),
+                    "The diagnostic log missed a decision or a model error: \(log)")
+        try require(!log.contains("dkssud") && !log.contains("gksrmf") && log.allSatisfy(\.isASCII),
+                    "Typed text reached the diagnostic log: \(log)")
+        print("PASS diagnostic log: key routes, decisions and model errors without typed text")
     }
 
     @MainActor static func registeredEntityChecks(_ runtime: DirectRuntime, settings: RegisteredEntitySettings) async throws {

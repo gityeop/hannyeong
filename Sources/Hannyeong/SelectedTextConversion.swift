@@ -1,6 +1,7 @@
 import AppKit
 import InputMethodKit
 import HannyeongCore
+import HannyeongInputRuntime
 import os
 
 /// Right ⌘ on a selection re-reads it as the other layout, e.g. "tit" → "샷".
@@ -32,6 +33,12 @@ enum SelectedTextConversion {
                 return nil
             }
             client.insertText(result.text, replacementRange: selected)
+            var event = TrainingEvent(.selectionConverted)
+            event.appBundleID = client.bundleIdentifier()
+            event.previous = original
+            event.selected = result.text
+            event.mode = result.endsInKorean ? .korean : .english
+            TrainingDataRecorder.shared.record(event, verifyField: true)
             UsageStats.shared.record(.selectionConversion, app: client.bundleIdentifier())
             logger.notice("Selection converted; removedUTF16=\(selected.length) insertedUTF16=\(result.text.utf16.count) korean=\(result.endsInKorean)")
             return result.endsInKorean
