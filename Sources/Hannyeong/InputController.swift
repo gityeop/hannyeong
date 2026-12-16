@@ -54,6 +54,7 @@ final class InputController: IMKInputController, SelectionConverting {
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
             name: UserDefaults.didChangeNotification, object: nil)
         synchronizeMode(for: client)
+        recordClient("connected", client)
         shortcutLogger.notice("Input controller initialized; id=\(String(describing: ObjectIdentifier(self)), privacy: .public) client=\(String(describing: client.bundleIdentifier()), privacy: .public)")
     }
 
@@ -77,7 +78,16 @@ final class InputController: IMKInputController, SelectionConverting {
         }
         isActiveController = true
         synchronizeMode(for: client)
+        recordClient("activated", client)
         shortcutLogger.notice("Input controller activated; id=\(String(describing: ObjectIdentifier(self)), privacy: .public)")
+    }
+
+    private func recordClient(_ state: StaticString, _ client: (any IMKTextInput)?) {
+        let preview: DiagnosticValue = CompositionPreviewSettings.english(for: client?.bundleIdentifier(), in: .standard) ? "english" : "korean"
+        DiagnosticLog.shared.record("client", ["state": .code(state), "app": .bundle(client?.bundleIdentifier()),
+            "mode": directMode ? "direct" : markedTextHost ? "marked-text-app" : "live-detection-off",
+            // The per-app language setting decides what is shown only outside direct mode.
+            "preview": directMode ? "automatic" : preview])
     }
 
     @objc private func preferencesChanged() {
@@ -152,6 +162,7 @@ final class InputController: IMKInputController, SelectionConverting {
             if let event, event.type == .keyDown, var output = nativeOutput {
                 if output.usesClientRoute {
                     guard isActiveController, let sender = sender as? any IMKTextInput else {
+                        NativeInputEngine.shared.recordPassedKey(event, reason: "inactive-controller")
                         return false
                     }
                     if !output.belongsTo(sender) {
@@ -163,6 +174,7 @@ final class InputController: IMKInputController, SelectionConverting {
                 }
                 return NativeInputEngine.shared.handleNative(event, output: output)
             }
+            if let event, event.type == .keyDown { NativeInputEngine.shared.recordPassedKey(event) }
             // An existing IMK client can keep its old modifier mask after the mode changes.
             return event?.type == .flagsChanged && event?.keyCode == 54 &&
                 (sender as? any IMKTextInput)?.bundleIdentifier() == "com.apple.Terminal"
@@ -247,6 +259,8 @@ final class InputController: IMKInputController, SelectionConverting {
 
     override func deactivateServer(_ sender: Any!) {
         isActiveController = false
+        recordClient("deactivated", sender as? any IMKTextInput)
+        TrainingDataRecorder.shared.flushSoon()
         if NativeInputEngine.shared.activeController === self { NativeInputEngine.shared.activeController = nil }
         if let output = nativeOutput { NativeInputEngine.shared.deactivateNativeOutput(output) }
         if directMode { NativeInputEngine.shared.recheckInputTarget() }
@@ -371,6 +385,7 @@ final class InputController: IMKInputController, SelectionConverting {
 
     private func reportError(_ message: String) {
         shortcutLogger.error("\(message, privacy: .public)")
+        DiagnosticLog.shared.record("client", ["state": "error", "app": .bundle(previewHostBundleID)])
     }
 
     private func prepareAlternatePreview() {

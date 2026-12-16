@@ -11,7 +11,7 @@ enum LocalModelService {
     static func client() throws -> LocalDecisionClient {
         if let cached { return cached }
         guard let url = Bundle.main.url(forResource: "local-runtime", withExtension: "json") else {
-            throw LocalDecisionError(detail: "Local model runtime is not installed")
+            throw LocalDecisionError(detail: "Local model runtime is not installed", code: "model-runtime-missing")
         }
         let saved = try JSONDecoder().decode(LocalRuntimeConfiguration.self, from: Data(contentsOf: url))
         let resources = url.deletingLastPathComponent()
@@ -32,7 +32,7 @@ enum LocalModelService {
     static func wordFrequencies() throws -> WordFrequencies {
         if let cachedFrequencies { return cachedFrequencies }
         guard let url = Bundle.main.url(forResource: "rule-lexicon", withExtension: "json") else {
-            throw LocalDecisionError(detail: "Word frequency lexicon is not installed")
+            throw LocalDecisionError(detail: "Word frequency lexicon is not installed", code: "lexicon-missing")
         }
         let frequencies = try WordFrequencies.load(url)
         cachedFrequencies = frequencies

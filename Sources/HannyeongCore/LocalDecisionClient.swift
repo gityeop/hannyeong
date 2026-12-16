@@ -40,7 +40,9 @@ public struct LocalScopeUpdate: Codable, Sendable {
 
 public struct LocalDecisionError: LocalizedError {
     public let detail: String
-    public init(detail: String) { self.detail = detail }
+    /// Names the fault without the request, for logs. `detail` can quote typed keys.
+    public let code: String
+    public init(detail: String, code: String = "local-model") { self.detail = detail; self.code = code }
     public var errorDescription: String? { detail }
 }
 
@@ -80,7 +82,7 @@ public final class LocalDecisionClient: @unchecked Sendable {
               Set(result.probabilities.keys) == Set(candidates.map(\.id)),
               result.probabilities.values.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
               abs(result.probabilities.values.reduce(0, +) - 1) < 0.0001 else {
-            throw LocalDecisionError(detail: "Local model returned an invalid candidate distribution")
+            throw LocalDecisionError(detail: "Local model returned an invalid candidate distribution", code: "model-invalid-distribution")
         }
         return result
     }
@@ -134,7 +136,7 @@ public final class LocalDecisionClient: @unchecked Sendable {
                 do {
                     if process == nil { try launch() }
                     guard let process, process.isRunning, let input, let output else {
-                        throw LocalDecisionError(detail: "Local decision worker is not running")
+                        throw LocalDecisionError(detail: "Local decision worker is not running", code: "model-worker-not-running")
                     }
                     try input.write(contentsOf: data + Data([10]))
                     var line = Data()
@@ -147,7 +149,7 @@ public final class LocalDecisionClient: @unchecked Sendable {
                             let detail = count == 0
                                 ? "Local decision worker closed stdout. See local-model.log."
                                 : "Local decision worker stdout read failed: \(String(cString: strerror(errno)))"
-                            throw LocalDecisionError(detail: detail)
+                            throw LocalDecisionError(detail: detail, code: count == 0 ? "model-worker-closed" : "model-worker-read-failed")
                         }
                         readBuffer.withUnsafeBytes {
                             line.append($0.bindMemory(to: UInt8.self).baseAddress!, count: count)
@@ -155,9 +157,9 @@ public final class LocalDecisionClient: @unchecked Sendable {
                     }
                     line.removeLast()
                     let response = try JSONDecoder().decode(Response<T>.self, from: line)
-                    if let error = response.error { throw LocalDecisionError(detail: error) }
+                    if let error = response.error { throw LocalDecisionError(detail: error, code: "model-worker-error") }
                     guard let result = response.result else {
-                        throw LocalDecisionError(detail: "Local worker returned no result")
+                        throw LocalDecisionError(detail: "Local worker returned no result", code: "model-empty-result")
                     }
                     continuation.resume(returning: result)
                 } catch {

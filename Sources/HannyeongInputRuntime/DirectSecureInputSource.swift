@@ -91,8 +91,10 @@ final class DirectSecureInputSource: NSObject {
                     if let ascii {
                         try selectSource(ascii)
                         logger.notice("Secure input source selected: \(ascii, privacy: .public)")
+                        DiagnosticLog.shared.record("secure-input-source", ["state": "switched-to-english-layout", "source": .system(ascii)])
                     } else {
                         logger.error("Secure input has no enabled ASCII keyboard layout; keeping the current source")
+                        DiagnosticLog.shared.record("secure-input-source", ["state": "no-english-layout"])
                     }
                 }
             } else {
@@ -127,11 +129,14 @@ final class DirectSecureInputSource: NSObject {
                 if restore {
                     restored()
                     logger.notice("Secure input ended; input source restored")
+                    DiagnosticLog.shared.record("secure-input-source", ["state": "restored", "source": .system(previousSource)])
                 }
             }
         } catch {
             failed = true
             stop()
+            // Nothing switches back from the English layout after this.
+            DiagnosticLog.shared.record("secure-input-source", ["state": "stopped-after-failure", "source": .system(source), "error": .error(error)])
             logger.error("Secure input source selection failed: \(String(describing: error), privacy: .public)")
         }
     }

@@ -3,9 +3,11 @@ import ApplicationServices
 import Carbon
 
 struct DirectFocus {
-    struct RouteError: LocalizedError {
+    struct RouteError: LocalizedError, DiagnosticError {
+        /// Like `DirectFailure.detail`, this reaches the logs.
         let detail: String
         var errorDescription: String? { detail }
+        var diagnosticCode: String { detail }
     }
     let pid: pid_t
     let field: AXUIElement
@@ -23,6 +25,12 @@ struct DirectFocus {
     struct Probe {
         let pid: pid_t?
         let target: DirectFocus?
+        /// Why the focused element takes no Korean composition.
+        var blocked: Blocked?
+    }
+
+    enum Blocked: Equatable {
+        case noFocusedElement, otherProcess, notTextField(role: String?), disabledField, passwordField, otherKeyboardOwner
     }
 
     static func capture(for keyboardPID: pid_t?) throws -> DirectFocus? { try probe(for: keyboardPID).target }
@@ -35,7 +43,7 @@ struct DirectFocus {
         AXUIElementSetMessagingTimeout(root, 0.1)
         var value: CFTypeRef?
         let focused = AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value)
-        if focused == .noValue { return .init(pid: nil, target: nil) }
+        if focused == .noValue { return .init(pid: nil, target: nil, blocked: .noFocusedElement) }
         guard focused == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
             throw RouteError(detail: "Reading the input route failed (AX \(focused.rawValue)).")
         }
@@ -44,9 +52,16 @@ struct DirectFocus {
         guard AXUIElementGetPid(focusedField, &pid) == .success, pid > 0 else {
             throw RouteError(detail: "The focused input field has no process owner.")
         }
-        if let scopedPID, scopedPID != pid { return .init(pid: pid, target: nil) }
-        guard let field = try inputField(for: focusedField) else {
-            return .init(pid: pid, target: nil)
+        if let scopedPID, scopedPID != pid { return .init(pid: pid, target: nil, blocked: .otherProcess) }
+        var focusedRole: String?
+        let found = try inputField(for: focusedField) { element, name in
+            let value = try readAttribute(element, name)
+            // The focused element's own role is read first.
+            if name == kAXRoleAttribute, focusedRole == nil { focusedRole = value as? String }
+            return value
+        }
+        guard let field = found else {
+            return .init(pid: pid, target: nil, blocked: .notTextField(role: focusedRole))
         }
         AXUIElementSetMessagingTimeout(field, 0.1)
         var role: CFTypeRef?
@@ -55,19 +70,19 @@ struct DirectFocus {
             throw RouteError(detail: "Reading the input route role failed (AX \(roleStatus.rawValue)).")
         }
         guard let roleName = role as? String, [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(roleName)
-        else { return .init(pid: pid, target: nil) }
+        else { return .init(pid: pid, target: nil, blocked: .notTextField(role: role as? String)) }
         var enabled: CFTypeRef?
         let enabledStatus = AXUIElementCopyAttributeValue(field, kAXEnabledAttribute as CFString, &enabled)
         guard enabledStatus == .success || enabledStatus == .attributeUnsupported || enabledStatus == .noValue else {
             throw RouteError(detail: "Reading the input route enabled state failed (AX \(enabledStatus.rawValue)).")
         }
-        if enabled as? Bool == false { return .init(pid: pid, target: nil) }
+        if enabled as? Bool == false { return .init(pid: pid, target: nil, blocked: .disabledField) }
         var subrole: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subrole)
         guard status == .success || status == .attributeUnsupported || status == .noValue else {
             throw RouteError(detail: "Reading the focused field role failed (AX \(status.rawValue)).")
         }
-        guard subrole as? String != kAXSecureTextFieldSubrole else { return .init(pid: pid, target: nil) }
+        guard subrole as? String != kAXSecureTextFieldSubrole else { return .init(pid: pid, target: nil, blocked: .passwordField) }
         var valueWritable: DarwinBoolean = false
         let capabilityStatus = AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &valueWritable)
         guard capabilityStatus == .success || capabilityStatus == .attributeUnsupported else {
@@ -89,7 +104,7 @@ struct DirectFocus {
                 .filter { $0.bundleURL?.path == servicePath }.map { Int64($0.processIdentifier) })
         }
         if let keyboardPID {
-            guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil) }
+            guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil, blocked: .otherKeyboardOwner) }
             target.keyboardOwnerForFocus = keyboardPID
         }
         return .init(pid: pid, target: target)

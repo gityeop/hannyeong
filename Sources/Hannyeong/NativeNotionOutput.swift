@@ -6,8 +6,10 @@ import HannyeongInputRuntime
 /// Chromium's selectedRange cache is not a confirmation of an explicit-range commit.
 @MainActor
 final class NativeNotionOutput {
-    struct Failure: LocalizedError {
+    struct Failure: LocalizedError, DiagnosticError {
+        /// Positions and lengths only; this reaches the logs.
         let errorDescription: String?
+        var diagnosticCode: String { errorDescription! }
     }
 
     private let client: any IMKTextInput

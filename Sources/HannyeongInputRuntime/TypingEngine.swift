@@ -25,6 +25,7 @@ public final class TypingEngine {
     private var previewGeneration = 0
     public var onPreview: ((String, String) -> Void)?
     public var enabled: Bool { input.enabled }
+    public var passedKeyReason: StaticString { input.passedKeyReason }
 
     public convenience init(resources: URL, changed: @escaping (Bool) -> Void, failure: @escaping (Error) -> Void) throws {
         try self.init(runtime: DirectRuntime.installed(resources: resources), sourceID: Self.directSourceID,

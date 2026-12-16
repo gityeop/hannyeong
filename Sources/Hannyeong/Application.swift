@@ -127,6 +127,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LegacyMigration.run()
         NativeInputEngine.shared.prepare()
+        if let model = try? LocalModelService.personalState().modelID {
+            TrainingDataRecorder.shared.start(appBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "", modelID: model)
+        }
         guard let connectionName = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
               !connectionName.isEmpty else {
             Logger(subsystem: bundleID, category: "Lifecycle").error("InputMethodConnectionName is missing")
@@ -135,6 +138,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         server = IMKServer(name: connectionName, bundleIdentifier: bundleID)
         guard server != nil else {
             Logger(subsystem: bundleID, category: "Lifecycle").error("IMKServer initialization failed")
+            DiagnosticLog.shared.record("app", ["state": "input-server-failed"])
             return
         }
         AppSupport.shared.prepareLaunch(arguments: CommandLine.arguments)
@@ -157,6 +161,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         rightCommandSource.stop()
         NativeInputEngine.shared.close()
         UsageStats.shared.flush()
+        TrainingDataRecorder.shared.flush()
+        DiagnosticLog.shared.record("app", ["state": "quit"])
+        DiagnosticLog.shared.flush()
     }
 }
 
@@ -203,6 +210,10 @@ struct HannyeongApplication {
             fputs("Error: \(error.localizedDescription)\n", stderr)
             exit(1)
         }
+        DiagnosticLog.shared.open()
+        let version = Bundle.main.infoDictionary
+        DiagnosticLog.shared.record("app", ["state": "started", "version": .system(version?["CFBundleShortVersionString"] as? String),
+                                            "build": .system(version?["CFBundleVersion"] as? String)])
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.setActivationPolicy(.accessory)

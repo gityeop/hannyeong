@@ -15,5 +15,6 @@ jobs:
       - uses: actions/checkout@v6
       - run: Tests/NativeSession/NativeInputEngineQA/run.sh
       - run: Tests/Lifecycle/test-server-lock.sh
+      - run: Tests/Lifecycle/test-diagnostic-log.sh
       - run: scripts/prepare-dependencies.sh
       - run: scripts/test-direct-input.sh --native-editing

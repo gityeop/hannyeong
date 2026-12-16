@@ -51,7 +51,7 @@ extension LocalDecisionClient {
         let keys = ShiftedDoubleConsonant.keys(for: raw, before: before)
         let read = keys == raw ? candidates : try CandidateBuilder.candidates(for: keys, includeSplits: true)
         guard read.count == candidates.count else {
-            throw LocalDecisionError(detail: "The late-Shift keys have different candidates: \(raw)")
+            throw LocalDecisionError(detail: "The late-Shift keys have different candidates: \(raw)", code: "late-shift-candidates")
         }
         if let index = read.firstIndex(where: { $0.splitIndex == nil && $0.text != keys }),
            ShiftedDoubleConsonant.isKoreanWord(keys: keys, before: before, korean: read[index].text,

@@ -30,6 +30,6 @@ Some words are ambiguous. Typing `to go ` can initially produce `새 해 `. Fini
 
 [Version 0.4.30](https://github.com/gityeop/hannyeong/releases/tag/v0.4.30) improved typing in Keynote, Pages and Numbers. In those apps, language selection happens at word boundaries and earlier words stay unchanged.
 
-During secure input, Hannyeong switches to a system English layout. See [the password-field report and resolution](https://github.com/gityeop/hannyeong/issues/29). Language decisions and learned corrections stay on your Mac. Update checks and downloads use the network. You can manage them in **설정 → 정보 → 업데이트**.
+During secure input, Hannyeong switches to a system English layout. See [the password-field report and resolution](https://github.com/gityeop/hannyeong/issues/29). Language decisions and learned corrections stay on your Mac. The diagnostic log at `~/Library/Logs/Hannyeong/diagnostic.log` never contains typed text. Typing records are off by default; if you turn on **설정 → 정보 → 입력 기록**, words and language switches are saved only on your Mac, without password fields. Update checks and downloads use the network. You can manage them in **설정 → 정보 → 업데이트**.
 
 The project uses the [MIT license](LICENSE). [Third-party libraries](README.md#포함된-오픈소스) retain their own licenses.
