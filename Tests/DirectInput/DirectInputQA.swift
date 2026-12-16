@@ -123,6 +123,9 @@ private final class Harness {
     private var backwardMoves = 0
     private var selectedSuffix = 0
     var hostEditable = true
+    /// The query Slack's emoji picker has results for. Until the first results arrive, its arrow keys
+    /// move through the emoji grid and never reach the search field.
+    var emojiPickerQuery: String?
     var deliveredPhysical: [String] = []
     var outputEventCount = 0
     var inEventTap = false
@@ -231,6 +234,7 @@ private final class Harness {
         let original = text
         defer { if text != original { mutations.append(text) } }
         let code = event.getIntegerValueField(.keyboardEventKeycode)
+        if emojiPickerQuery == "", (123...126).contains(code) { return }
         if let editor {
             if code == 0 && event.flags.contains(.maskCommand) {
                 editor.selectAll(nil)
@@ -433,6 +437,7 @@ struct DirectInputQA {
         do {
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
                 try diagnosticRouteChecks()
+                try await slackEmojiSearchChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -931,6 +936,7 @@ struct DirectInputQA {
         try await notionNativeDeliveryChecks()
         try await savePanelFocusChecks()
         try autocompleteFocusChecks()
+        try await slackEmojiSearchChecks()
         try menuFocusChecks()
         do {
             let h = Harness(); h.input.enableForQA(); h.input.beginRouteCheck(); h.type("rmflrh")
@@ -2178,6 +2184,45 @@ struct DirectInputQA {
         try require(failed.errors.count == 1 && !failed.input.enabled && failed.outputEventCount == 0 &&
                     failed.submitted.last == "x ", "A failed Notion edit blocked Space/Return or tried another transport")
         print("PASS Notion IMK ownership: no client IPC inside event tap, native first key and delayed decisions, no synthetic selection/text, Space/punctuation/Return pass once, error releases input")
+    }
+
+    /// Slack's emoji picker takes Left and Right for its grid until the first search results arrive.
+    @MainActor static func slackEmojiSearchChecks() async throws {
+        let slack = "com.tinyspeck.slackmacgap"
+        func typed(_ raw: String, _ readings: [String: String], resultsArrive: Bool) async throws -> String {
+            let h = Harness(nativeMode: true)
+            h.focusChecks.hostBundleID = slack
+            h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            let field = AXUIElementCreateApplication(h.pid)
+            var route = DirectFocus(pid: h.pid, field: field, window: field,
+                                    commands: DirectFocus.commands(role: kAXTextFieldRole, writable: true, host: slack))
+            route.hostBundleID = slack
+            h.input.updateRoute(route, known: true)
+            h.emojiPickerQuery = ""
+            for key in raw {
+                h.type(String(key))
+                try await h.answer(readings)
+                if resultsArrive { h.emojiPickerQuery = h.text }
+            }
+            try require(h.errors.isEmpty, "Slack emoji search stopped typing: \(h.errors)")
+            return h.text
+        }
+        for resultsArrive in [false, true] {
+            let cat = try await typed("cat", [:], resultsArrive: resultsArrive)
+            try require(cat == "cat", "Slack emoji search typed \(cat) instead of cat")
+            let korean = try await typed("rhdiddl", ["r": "ㄱ", "rh": "고", "rhd": "공", "rhdi": "고야", "rhdid": "고양",
+                                                     "rhdidd": "고양ㅇ", "rhdiddl": "고양이"], resultsArrive: resultsArrive)
+            try require(korean == "고양이", "Slack emoji search typed \(korean) instead of 고양이")
+        }
+        for (role, host) in [(kAXTextAreaRole, slack), (kAXComboBoxRole, slack), (kAXTextFieldRole, "com.google.Chrome"),
+                             (kAXTextFieldRole, "com.stablyai.orca"), (kAXTextAreaRole, "com.openai.codex"), (kAXTextAreaRole, "notion.id")] {
+            try require(DirectFocus.commands(role: role, writable: true, host: host) == .keyBindings,
+                        "\(host) \(role) no longer selects the word before replacing it")
+        }
+        try require(DirectFocus.commands(role: kAXTextAreaRole, writable: false, host: "com.apple.Terminal") == .controlCharacters,
+                    "A terminal lost its control characters")
+        print("PASS Slack emoji search replaces a word while the picker owns the arrow keys; other fields keep their edit commands")
     }
 
     static func menuFocusChecks() throws {

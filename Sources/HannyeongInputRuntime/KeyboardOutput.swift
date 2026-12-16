@@ -2,14 +2,15 @@ import AppKit
 
 /// Each batch enters the event stream after our tap, before the triggering host key.
 enum KeyboardOutput {
-    enum Commands { case keyBindings, controlCharacters }
+    enum Commands { case keyBindings, backspaces, controlCharacters }
     static let tapLocation: CGEventTapLocation = .cgAnnotatedSessionEventTap
     static let outputMarker: Int64 = 0x48414E4449524F55
     static let wakeMarker: Int64 = 0x48414E444952574B
 
     static func events(for edit: DirectSession.Edit, routingEvent: CGEvent, commands: Commands = .keyBindings) throws -> [CGEvent] {
         var result: [CGEvent] = []
-        if commands == .keyBindings {
+        switch commands {
+        case .keyBindings:
             // Keep the text unchanged while selecting the owned suffix. One insertion
             // replaces it, so search completions never observe partially deleted words.
             for _ in 0..<edit.deleteCount {
@@ -20,7 +21,12 @@ enum KeyboardOutput {
             } else if edit.deleteCount > 0 {
                 result += try pair(code: 51, text: "\u{08}", routingEvent: routingEvent)
             }
-        } else {
+        case .backspaces:
+            for _ in 0..<edit.deleteCount {
+                result += try pair(code: 51, text: "\u{08}", routingEvent: routingEvent)
+            }
+            if !edit.text.isEmpty { result += try pair(code: 0, text: edit.text, routingEvent: routingEvent) }
+        case .controlCharacters:
             for _ in 0..<edit.deleteCount {
                 result += try pair(code: 11, text: nil, flags: .maskControl, routingEvent: routingEvent)
                 result += try pair(code: 2, text: nil, flags: .maskControl, routingEvent: routingEvent)

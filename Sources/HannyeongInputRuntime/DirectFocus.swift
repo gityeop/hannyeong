@@ -89,9 +89,10 @@ struct DirectFocus {
             throw RouteError(detail: "Reading input editing capabilities failed (AX \(capabilityStatus.rawValue)).")
         }
         let window = try inputWindow(for: field)
+        let host = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
         var target = DirectFocus(pid: pid, field: field, window: window,
-                                 commands: valueWritable.boolValue ? .keyBindings : .controlCharacters)
-        target.hostBundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+                                 commands: commands(role: roleName, writable: valueWritable.boolValue, host: host))
+        target.hostBundleID = host
         target.usesOpenAIKeyboardRoute = scopedPID != nil
         target.isMenuInput = try inputIsInMenu(field)
         if window == nil, let sheet = try inputSheet(for: field) {
@@ -108,6 +109,13 @@ struct DirectFocus {
             target.keyboardOwnerForFocus = keyboardPID
         }
         return .init(pid: pid, target: target)
+    }
+
+    /// Slack's emoji and GIF pickers take Left and Right from their search field, so a word there
+    /// cannot be selected before it is replaced. Slack's message editor is a text area and can.
+    static func commands(role: String, writable: Bool, host: String?) -> KeyboardOutput.Commands {
+        guard writable else { return .controlCharacters }
+        return host == "com.tinyspeck.slackmacgap" && role == kAXTextFieldRole ? .backspaces : .keyBindings
     }
 
     /// Cold key admission only needs the foreground OpenAI composer's writable text area.
