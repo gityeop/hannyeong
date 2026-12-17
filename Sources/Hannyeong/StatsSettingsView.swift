@@ -205,106 +205,78 @@ private struct StatTile: View {
     }
 }
 
-/// GitHub-style grid: one column per week, Monday on top, today in the last column.
+/// GitHub-style grid: one column per week, Monday on top, the first week of use on the left.
 @MainActor
 private struct ActivityHeatmap: View {
     @ObservedObject var model: StatsModel
-    private static let gap = ActivityLayout.gap
-    private static let calendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .autoupdatingCurrent
-        return calendar
-    }()
+    private let cell: CGFloat = 12
+    private let gap: CGFloat = 3
+    private let labelWidth: CGFloat = 28
 
     var body: some View {
-        let today = Date()
-        let firstDay = model.record.firstDay(calendar: Self.calendar)
-        let usedWeeks = ActivityLayout.usedWeeks(since: firstDay, today: today, calendar: Self.calendar)
-        VStack(alignment: .leading, spacing: 8) {
-            GridHeight(usedWeeks: usedWeeks) {
-                GeometryReader { proxy in
-                    grid(ActivityLayout(usedWeeks: usedWeeks, width: proxy.size.width), firstDay: firstDay, today: today)
-                }
-            }
-            HStack(spacing: 4) {
-                // Days older than a year are pruned, so the earliest kept day is then no longer the first use.
-                if usedWeeks <= ActivityLayout.maximumWeeks {
-                    Text(firstDay.map { Self.dateText($0) + "부터" } ?? "기록 없음")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text("적음").font(.system(size: 11)).foregroundStyle(.secondary)
-                ForEach(0..<5, id: \.self) { level in
-                    RoundedRectangle(cornerRadius: 3).fill(Self.color(level: level)).frame(width: 12, height: 12)
-                }
-                Text("많음").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func grid(_ layout: ActivityLayout, firstDay: Date?, today: Date) -> some View {
-        let dates = ActivityLayout.dates(weeks: layout.weeks, today: today, calendar: Self.calendar)
-        let maximum = dates.joined().map(model.helps(on:)).max() ?? 0
-        let labels = layout.monthLabels(dates, calendar: Self.calendar)
-        return HStack(alignment: .top, spacing: Self.gap) {
-            VStack(alignment: .leading, spacing: Self.gap) {
-                Color.clear.frame(width: ActivityLayout.weekdayLabelWidth, height: ActivityLayout.labelHeight)
-                ForEach(0..<7, id: \.self) { row in
-                    Text(row == 0 ? "월" : row == 2 ? "수" : row == 4 ? "금" : "")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .frame(width: ActivityLayout.weekdayLabelWidth, height: layout.cell, alignment: .leading)
-                }
-            }
-            ForEach(dates.indices, id: \.self) { column in
-                VStack(spacing: Self.gap) {
-                    Text(labels[column].map { "\($0)월" } ?? "")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .fixedSize()
-                        .frame(width: layout.cell, height: ActivityLayout.labelHeight, alignment: .leading)
-                    ForEach(dates[column], id: \.self) { date in
-                        if date > today {
-                            Color.clear.frame(width: layout.cell, height: layout.cell)
-                        } else if let firstDay, date < firstDay {
-                            RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.025))
-                                .frame(width: layout.cell, height: layout.cell)
-                        } else {
-                            let value = model.helps(on: date)
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Self.color(value, maximum: maximum))
-                                .frame(width: layout.cell, height: layout.cell)
-                                .help(Self.dateText(date) + " · \(value)회")
+        GeometryReader { proxy in
+            let weeks = max(8, min(53, Int((proxy.size.width - labelWidth + gap) / (cell + gap))))
+            let calendar = Calendar(identifier: .gregorian)
+            let today = Date()
+            let columns = ActivityGrid.columns(weeks: weeks, firstDay: model.record.firstDay(calendar: calendar),
+                                               today: today, calendar: calendar)
+            let months = ActivityGrid.monthLabels(columns, calendar: calendar)
+            let counts = columns.map { $0.map { $0.map(model.helps(on:)) ?? 0 } }
+            let maximum = counts.flatMap { $0 }.max() ?? 0
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: gap) {
+                    VStack(alignment: .leading, spacing: gap) {
+                        Color.clear.frame(height: 14)
+                        ForEach(0..<7, id: \.self) { row in
+                            Text(row == 0 ? "월" : row == 2 ? "수" : row == 4 ? "금" : "")
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                                .frame(width: labelWidth - gap, height: cell, alignment: .leading)
+                        }
+                    }
+                    ForEach(columns.indices, id: \.self) { column in
+                        VStack(spacing: gap) {
+                            Text(months[column].map { "\($0)월" } ?? "")
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                                .fixedSize()
+                                .frame(width: cell, height: 14, alignment: .leading)
+                            ForEach(0..<7, id: \.self) { row in
+                                if let date = columns[column][row] {
+                                    let value = counts[column][row]
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .fill(Self.color(value, maximum: maximum))
+                                        .frame(width: cell, height: cell)
+                                        .help(date > today ? "" : Self.dateText(date) + " · \(value)회")
+                                } else {
+                                    Color.clear.frame(width: cell, height: cell)
+                                }
+                            }
                         }
                     }
                 }
+                HStack(spacing: 4) {
+                    Spacer()
+                    Text("적음").font(.system(size: 11)).foregroundStyle(.secondary)
+                    ForEach(0..<5, id: \.self) { level in
+                        RoundedRectangle(cornerRadius: 3).fill(Self.color(level: level)).frame(width: cell, height: cell)
+                    }
+                    Text("많음").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             }
         }
+        .frame(height: 14 + 7 * (cell + gap) + 8 + 16)
     }
 
-    private static func dateText(_ date: Date) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+    static func dateText(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return "\(parts.year!)년 \(parts.month!)월 \(parts.day!)일"
     }
 
-    private static func color(_ value: Int, maximum: Int) -> Color {
+    static func color(_ value: Int, maximum: Int) -> Color {
         guard value > 0, maximum > 0 else { return color(level: 0) }
         return color(level: min(4, 1 + Int(Double(value - 1) / Double(maximum) * 4)))
     }
 
-    private static func color(level: Int) -> Color {
+    static func color(level: Int) -> Color {
         level == 0 ? Color.primary.opacity(0.07) : SettingsAppearance.accent.opacity([0, 0.3, 0.5, 0.75, 1][level])
-    }
-}
-
-/// Gives the grid the height its day size needs at the card's width.
-private struct GridHeight: Layout {
-    let usedWeeks: Int
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions().width
-        return CGSize(width: width, height: ActivityLayout(usedWeeks: usedWeeks, width: width).gridHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
