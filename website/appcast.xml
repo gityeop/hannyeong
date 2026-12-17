@@ -3,6 +3,22 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.32</title>
+            <pubDate>Thu, 17 Dec 2026 11:02:37 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>195</sparkle:version>
+            <sparkle:shortVersionString>0.4.32</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.32</h2>
+<ul>
+<li><strong>Slack 이모지 검색창에서 영어를 칠 때 첫 글자가 한글로 남던 문제를 고쳤습니다.</strong></li>
+<li><strong>통계의 날짜별 칸이 더 보기 편하게 되었습니다.</strong></li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.32/Hannyeong-0.4.32-arm64.zip" length="53776001" type="application/octet-stream" sparkle:edSignature="OIFAeh7u8pUOAoa8ZZ+ZkSWs7RexbGf+TjFSvljerm6sRsAceWgNLLzVpuZ2ih7nE2bKkCiM8s1FpRdl7pg6CQ=="/>
+        </item>
+        <item>
             <title>0.4.31</title>
             <pubDate>Tue, 15 Dec 2026 11:52:55 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
