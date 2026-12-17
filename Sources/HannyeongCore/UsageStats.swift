@@ -75,6 +75,12 @@ public struct UsageRecord: Codable, Equatable, Sendable {
 
     public var total: UsageCounts { days.values.reduce(UsageCounts(), +) }
 
+    /// Start of the earliest recorded day.
+    public func firstDay(calendar: Calendar) -> Date? {
+        guard let parts = days.keys.min()?.split(separator: "-").compactMap({ Int($0) }), parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+
     public static let retainedDays = 400
 
     mutating func prune(before cutoff: String) {
