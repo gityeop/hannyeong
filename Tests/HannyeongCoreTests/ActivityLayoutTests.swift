@@ -54,6 +54,16 @@ final class ActivityLayoutTests: XCTestCase {
         XCTAssertEqual(ActivityLayout(usedWeeks: 60, width: 1600).cell, 20)
     }
 
+    func testSwiftUIProbesAtZeroAndInfiniteWidth() {
+        for used in [1, 30, 60] {
+            let widest = ActivityLayout(usedWeeks: used, width: .infinity)
+            XCTAssertEqual(widest.weeks, 53)
+            XCTAssertEqual(widest.cell, 20)
+            XCTAssertEqual(ActivityLayout(usedWeeks: used, width: 0).weeks, 1)
+            XCTAssertEqual(ActivityLayout(usedWeeks: used, width: 0).cell, 0)
+        }
+    }
+
     func testMonthLabelsNeverTouch() {
         for used in 1...53 {
             let layout = ActivityLayout(usedWeeks: used, width: width)

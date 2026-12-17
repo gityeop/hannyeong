@@ -18,9 +18,11 @@ public struct ActivityLayout: Sendable {
     /// `usedWeeks` counts calendar weeks from the first recorded day through today.
     public init(usedWeeks: Int, width: CGFloat) {
         let available = max(0, width - Self.weekdayLabelWidth)
-        let fewest = Int((available / (Self.maximumCell + Self.gap)).rounded(.up))
-        let most = Int(available / (Self.minimumCell + Self.gap))
-        weeks = max(1, min(max(usedWeeks, fewest), most, Self.maximumWeeks))
+        // SwiftUI also asks for the size at infinite width, so limit the count before converting it to Int.
+        func count(cell: CGFloat) -> CGFloat { min(available / (cell + Self.gap), CGFloat(Self.maximumWeeks)) }
+        let fewest = Int(count(cell: Self.maximumCell).rounded(.up))
+        let most = Int(count(cell: Self.minimumCell))
+        weeks = max(1, min(max(usedWeeks, fewest), most))
         cell = max(0, min(available / CGFloat(weeks) - Self.gap, Self.maximumCell))
     }
 

@@ -248,7 +248,7 @@ private struct ActivityHeatmap: View {
         let labels = layout.monthLabels(dates, calendar: Self.calendar)
         return HStack(alignment: .top, spacing: Self.gap) {
             VStack(alignment: .leading, spacing: Self.gap) {
-                Color.clear.frame(height: ActivityLayout.labelHeight)
+                Color.clear.frame(width: ActivityLayout.weekdayLabelWidth, height: ActivityLayout.labelHeight)
                 ForEach(0..<7, id: \.self) { row in
                     Text(row == 0 ? "월" : row == 2 ? "수" : row == 4 ? "금" : "")
                         .font(.system(size: 10)).foregroundStyle(.secondary)
