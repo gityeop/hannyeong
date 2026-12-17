@@ -1,49 +1,30 @@
 import CoreGraphics
 import Foundation
 
-/// How much of the daily history the statistics screen shows, and how large each day is.
-/// The range starts in the week of the first recorded day, so unused months never appear.
+/// How many weeks of daily history the statistics grid shows, and how large each day is.
+/// Days fill the card but stay small, so a short history shows about half a year and grows to a full year.
 public struct ActivityLayout: Sendable {
-    public enum Style: Equatable, Sendable {
-        /// One row per week, Monday to Sunday across the card. For the first weeks of use.
-        case calendar
-        /// One column per week, Monday on top.
-        case columns
-    }
-
     public static let gap: CGFloat = 3
     public static let monthLabelWidth: CGFloat = 26
     public static let weekdayLabelWidth: CGFloat = 25
     public static let labelHeight: CGFloat = 14
-    private static let calendarWeeks = 8
-    private static let maximumWeeks = 53
+    public static let maximumWeeks = 53
     private static let minimumCell: CGFloat = 12
-    private static let maximumColumnCellHeight: CGFloat = 24
+    private static let maximumCell: CGFloat = 20
 
-    public let style: Style
     public let weeks: Int
-    public let cell: CGSize
+    public let cell: CGFloat
 
     /// `usedWeeks` counts calendar weeks from the first recorded day through today.
     public init(usedWeeks: Int, width: CGFloat) {
-        if usedWeeks <= Self.calendarWeeks {
-            style = .calendar
-            weeks = max(1, usedWeeks)
-            cell = CGSize(width: max(0, (width - 6 * Self.gap) / 7), height: weeks <= 4 ? 44 : 32)
-        } else {
-            style = .columns
-            let available = width - Self.weekdayLabelWidth
-            let fitting = max(1, Int(available / (Self.minimumCell + Self.gap)))
-            weeks = min(usedWeeks, Self.maximumWeeks, fitting)
-            let side = max(0, available / CGFloat(weeks) - Self.gap)
-            cell = CGSize(width: side, height: min(side, Self.maximumColumnCellHeight))
-        }
+        let available = max(0, width - Self.weekdayLabelWidth)
+        let fewest = Int((available / (Self.maximumCell + Self.gap)).rounded(.up))
+        let most = Int(available / (Self.minimumCell + Self.gap))
+        weeks = max(1, min(max(usedWeeks, fewest), most, Self.maximumWeeks))
+        cell = max(0, min(available / CGFloat(weeks) - Self.gap, Self.maximumCell))
     }
 
-    public var gridHeight: CGFloat {
-        let rows = style == .calendar ? weeks : 7
-        return Self.labelHeight + CGFloat(rows) * (cell.height + Self.gap)
-    }
+    public var gridHeight: CGFloat { Self.labelHeight + 7 * (cell + Self.gap) }
 
     /// Weeks of Monday...Sunday ending in the week of `today`.
     public static func dates(weeks: Int, today: Date, calendar: Calendar) -> [[Date]] {
@@ -53,7 +34,7 @@ public struct ActivityLayout: Sendable {
         }
     }
 
-    /// 1 when nothing is recorded yet, so the current week still shows.
+    /// 1 when nothing is recorded yet.
     public static func usedWeeks(since firstDay: Date?, today: Date, calendar: Calendar) -> Int {
         guard let firstDay else { return 1 }
         let days = calendar.dateComponents([.day], from: monday(of: firstDay, calendar: calendar),
@@ -65,7 +46,7 @@ public struct ActivityLayout: Sendable {
     public func monthLabels(_ dates: [[Date]], calendar: Calendar) -> [Int?] {
         let months = dates.map { calendar.component(.month, from: $0[0]) }
         var labels = months.indices.map { $0 == 0 || months[$0] != months[$0 - 1] ? months[$0] : nil }
-        let covered = Int((Self.monthLabelWidth / (cell.width + Self.gap)).rounded(.up))
+        let covered = Int((Self.monthLabelWidth / (cell + Self.gap)).rounded(.up))
         if labels.dropFirst().prefix(covered - 1).contains(where: { $0 != nil }) { labels[0] = nil }
         return labels
     }
