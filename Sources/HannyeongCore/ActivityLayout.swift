@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// How much of the daily history the statistics screen shows, and how large each day is.
