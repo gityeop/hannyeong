@@ -19,56 +19,50 @@ final class ActivityLayoutTests: XCTestCase {
         return ActivityLayout(usedWeeks: weeks, width: width ?? self.width)
     }
 
-    func testRangeStartsInTheWeekOfTheFirstUse() {
-        let cases: [(Date?, Int, ActivityLayout.Style)] = [
-            (nil, 1, .calendar),
-            (day(2026, 12, 17), 1, .calendar),
-            (day(2026, 12, 14), 1, .calendar),
-            (day(2026, 12, 13), 2, .calendar),
-            (day(2026, 11, 18), 5, .calendar),
-            (day(2026, 10, 26), 8, .calendar),
-            (day(2026, 10, 25), 9, .columns),
-            (day(2026, 6, 17), 27, .columns),
+    func testShortHistoryShowsHalfAYearThenGrowsToOneYear() {
+        let cases: [(Date?, used: Int, shown: Int)] = [
+            (nil, 1, 29),
+            (day(2026, 12, 17), 1, 29),
+            (day(2026, 12, 14), 1, 29),
+            (day(2026, 12, 13), 2, 29),
+            (day(2026, 12, 1), 3, 29),
+            (day(2026, 6, 1), 29, 29),
+            (day(2026, 5, 31), 30, 30),
+            (day(2026, 3, 2), 42, 42),
+            (day(2025, 11, 20), 57, 43),
         ]
-        for (first, weeks, style) in cases {
-            let layout = layout(since: first)
-            XCTAssertEqual(layout.weeks, weeks, "\(String(describing: first))")
-            XCTAssertEqual(layout.style, style, "\(String(describing: first))")
-            let dates = ActivityLayout.dates(weeks: layout.weeks, today: day(2026, 12, 17), calendar: calendar)
-            XCTAssertEqual(dates.last![3], calendar.startOfDay(for: day(2026, 12, 17)))
-            if let first { XCTAssertTrue(dates[0].contains(calendar.startOfDay(for: first))) }
+        let today = day(2026, 12, 17)
+        for (first, used, shown) in cases {
+            XCTAssertEqual(ActivityLayout.usedWeeks(since: first, today: today, calendar: calendar), used)
+            XCTAssertEqual(layout(since: first).weeks, shown, "\(String(describing: first))")
         }
+        XCTAssertEqual(layout(since: day(2025, 11, 20), width: 900).weeks, 53)
+        let dates = ActivityLayout.dates(weeks: 29, today: today, calendar: calendar)
+        XCTAssertEqual(dates[0][0], calendar.startOfDay(for: day(2026, 6, 1)))
+        XCTAssertEqual(dates[28][3], calendar.startOfDay(for: today))
     }
 
-    func testRangeGrowsToOneYearWhenTheWindowHasRoom() {
-        let first = day(2025, 11, 20)
-        XCTAssertEqual(layout(since: first).weeks, 43)
-        XCTAssertEqual(layout(since: first, width: 900).weeks, 53)
-    }
-
-    func testDaysFillTheCardWidth() {
-        for width: CGFloat in [581, 681, 1000] {
+    func testSmallDaysFillTheCardWidth() {
+        for width: CGFloat in [566, 581, 681, 1000] {
             for used in 1...60 {
                 let layout = ActivityLayout(usedWeeks: used, width: width)
-                let columns = layout.style == .calendar ? 7 : layout.weeks
-                let labels = layout.style == .calendar ? 0 : ActivityLayout.weekdayLabelWidth + ActivityLayout.gap
-                let total = labels + CGFloat(columns) * (layout.cell.width + ActivityLayout.gap) - ActivityLayout.gap
+                let total = ActivityLayout.weekdayLabelWidth + CGFloat(layout.weeks) * (layout.cell + ActivityLayout.gap)
                 XCTAssertEqual(total, width, accuracy: 0.01, "\(used) weeks at \(width)")
-                XCTAssertGreaterThanOrEqual(layout.cell.width, 12)
-                XCTAssertLessThanOrEqual(layout.cell.height, 44)
+                XCTAssertTrue((12...20).contains(layout.cell), "\(layout.cell) at \(width)")
             }
         }
+        XCTAssertEqual(ActivityLayout(usedWeeks: 60, width: 1600).cell, 20)
     }
 
     func testMonthLabelsNeverTouch() {
-        for used in 9...53 {
+        for used in 1...53 {
             let layout = ActivityLayout(usedWeeks: used, width: width)
             for offset in 0..<60 {
                 let today = calendar.date(byAdding: .day, value: -offset, to: day(2026, 12, 17))!
                 let dates = ActivityLayout.dates(weeks: layout.weeks, today: today, calendar: calendar)
                 let labelled = layout.monthLabels(dates, calendar: calendar).enumerated().filter { $0.element != nil }.map(\.offset)
                 for (left, right) in zip(labelled, labelled.dropFirst()) {
-                    XCTAssertGreaterThanOrEqual(CGFloat(right - left) * (layout.cell.width + ActivityLayout.gap),
+                    XCTAssertGreaterThanOrEqual(CGFloat(right - left) * (layout.cell + ActivityLayout.gap),
                                                 ActivityLayout.monthLabelWidth)
                 }
             }
