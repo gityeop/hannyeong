@@ -72,6 +72,13 @@ public final class TrainingDataRecorder: @unchecked Sendable {
         .appendingPathComponent("Library/Application Support/Hannyeong/training-data"))
     static let schemaVersion = 2
 
+    /// Info.plist key that only local diagnostic builds add. Without it the setting has no switch to turn it
+    /// on, but a setting that is already on keeps recording, so a diagnostic Mac goes on after an update.
+    static let diagnosticBuildKey = "HannyeongDiagnosticBuild"
+    public static func showsSetting(in info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
+        info?[diagnosticBuildKey] as? Bool == true
+    }
+
     struct Line: Codable {
         var schemaVersion = TrainingDataRecorder.schemaVersion
         let appBuild: String

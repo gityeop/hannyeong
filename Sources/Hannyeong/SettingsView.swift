@@ -231,7 +231,7 @@ private struct InformationSettingsView: View {
                 .padding(.vertical, 8)
             }
             UpdateSettingsView(updates: .shared)
-            TypingRecordSettingsCard()
+            if TrainingDataRecorder.showsSetting() { TypingRecordSettingsCard() }
             Spacer(minLength: 0)
         }
     }

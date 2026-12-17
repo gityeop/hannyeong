@@ -56,7 +56,7 @@ open "$HOME/Library/Input Methods/Hannyeong.app" --args --settings
 - **판별은 로컬 안에서만 합니다.** 입력 내용은 전송하지 않습니다. 네트워크는 업데이트 확인과 다운로드에 사용합니다.
 - **교정과 개인 학습은 로컬에만 저장합니다.** 교정 기록과 개인 보정값은 `~/Library/Application Support/Hannyeong/`에 저장하고 어디에도 전송하지 않습니다. 이 폴더를 지우면 모두 초기화됩니다.
 - **진단 로그에는 입력 내용을 남기지 않습니다.** 입력 상태, 앱 번들 ID, 이유와 오류만 `~/Library/Logs/Hannyeong/diagnostic.log`에 최대 3개 파일(각 5MB)로 남깁니다.
-- **입력 기록은 기본으로 꺼져 있습니다.** 설정 → 정보 → 입력 기록을 켠 동안에만 입력한 단어와 한영 전환을 `~/Library/Application Support/Hannyeong/training-data/`에 최대 500MB까지 저장합니다. 암호 입력란과 터미널의 암호 입력은 저장하지 않으며, 기록을 어디에도 전송하지 않습니다.
+- **입력 기록은 기본으로 꺼져 있고, 정식판에는 켜는 메뉴가 없습니다.** 개발용 진단 빌드에서 켠 Mac만 정식판으로 업데이트한 뒤에도 이어서 기록합니다. 이때 입력한 단어와 한영 전환을 `~/Library/Application Support/Hannyeong/training-data/`에 최대 500MB까지 저장합니다. 암호 입력란과 터미널의 암호 입력은 저장하지 않으며, 기록을 어디에도 전송하지 않습니다. 끄려면 터미널에서 `defaults delete com.yeop.inputmethod.Hannyeong trainingData.enabled`를 실행합니다.
 - **사용 데이터를 수집하지 않습니다.** 분석 도구나 원격 수집 기능이 없습니다.
 - **통계는 이 Mac에만 남습니다.** 설정 → 통계의 기록은 날짜별·앱별 횟수(자동 전환, 앞 단어 교정, 오른쪽 ⌘ 전환·교정, 선택 영역 변환)만 `~/Library/Application Support/Hannyeong/usage-stats.json`에 저장합니다. 입력한 글자는 저장하지 않으며, 같은 화면에서 기록을 끄거나 지울 수 있습니다.
 
