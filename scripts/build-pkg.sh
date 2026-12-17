@@ -27,6 +27,10 @@ if [[ ! -d "$TASK_APP" ]]; then
     echo "릴리스 앱이 없습니다. 먼저 ./scripts/build-release.sh를 실행하세요: $TASK_APP" >&2
     exit 1
 fi
+if /usr/libexec/PlistBuddy -c 'Print :HannyeongDiagnosticBuild' "$TASK_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "진단 빌드는 배포할 수 없습니다(HannyeongDiagnosticBuild): $TASK_APP" >&2
+    exit 1
+fi
 /usr/bin/codesign --verify --strict --deep "$TASK_APP"
 TASK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$TASK_APP/Contents/Info.plist")"
 TASK_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$TASK_APP/Contents/Info.plist")"

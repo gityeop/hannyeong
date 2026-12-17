@@ -16,5 +16,6 @@ jobs:
       - run: Tests/NativeSession/NativeInputEngineQA/run.sh
       - run: Tests/Lifecycle/test-server-lock.sh
       - run: Tests/Lifecycle/test-diagnostic-log.sh
+      - run: Tests/Lifecycle/test-release-gate.sh
       - run: scripts/prepare-dependencies.sh
       - run: scripts/test-direct-input.sh --native-editing

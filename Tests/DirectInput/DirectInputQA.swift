@@ -487,9 +487,9 @@ struct DirectInputQA {
     /// Typed words, switches and the user's fixes are linked; passwords are not recorded.
     @MainActor static func typingRecordChecks() async throws {
         var secure = false, prompt = false
-        func recording(_ fixture: RecordFixture) -> (TrainingDataRecorder, Harness) {
+        func recording(_ fixture: RecordFixture, build: String = "1") -> (TrainingDataRecorder, Harness) {
             let recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, isSecure: { secure }, passwordPrompt: { _ in prompt })
-            recorder.start(appBuild: "1", modelID: "qa-model")
+            recorder.start(appBuild: build, modelID: "qa-model")
             let h = Harness()
             h.focusChecks.hostBundleID = "com.example.Editor"
             h.input.enableForQA()
@@ -561,6 +561,23 @@ struct DirectInputQA {
         try await word(offHost, "dkssud", "안녕")
         offRecorder.flush()
         try require(!offRecorder.isEnabled && !FileManager.default.fileExists(atPath: off.directory.path), "Recording is not off by default")
+
+        // A release has no switch for the setting, and follows the one a diagnostic build left behind.
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Resources/Hannyeong/Info.plist").standardizedFileURL
+        var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as! [String: Any]
+        try require(!TrainingDataRecorder.showsSetting(in: info) && !TrainingDataRecorder.showsSetting(in: nil), "A release shows the typing record setting")
+        info[TrainingDataRecorder.diagnosticBuildKey] = true
+        try require(TrainingDataRecorder.showsSetting(in: info), "A diagnostic build hides the typing record setting")
+        let updated = RecordFixture(); defer { updated.remove() }
+        for build in ["194.7", "195"] {
+            let (recorder, h) = recording(updated, build: build)
+            try await word(h, "dkssud", "안녕")
+            recorder.flush()
+        }
+        try require(try updated.lines().map(\.appBuild) == ["194.7", "195"] && updated.defaults.bool(forKey: TrainingDataRecorder.enabledKey),
+                    "Recording stopped after a diagnostic build was updated to a release")
+        print("PASS typing record setting: hidden in a release, shown in a diagnostic build, kept on across the update")
         print("PASS typing record: words, automatic switches, linked fixes and Backspace; off by default; secure input, password prompts and unconfirmed fields left out")
     }
 

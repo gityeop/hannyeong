@@ -5,6 +5,10 @@ TASK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TASK_APP="$1"
 TASK_OUT="$2"
 TASK_TOOLS="$TASK_ROOT/.build/artifacts/sparkle/Sparkle/bin"
+if /usr/libexec/PlistBuddy -c 'Print :HannyeongDiagnosticBuild' "$TASK_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "진단 빌드는 배포할 수 없습니다(HannyeongDiagnosticBuild): $TASK_APP" >&2
+    exit 1
+fi
 TASK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$TASK_APP/Contents/Info.plist")"
 [[ ! -e "$TASK_OUT" ]] || { echo "output already exists: $TASK_OUT" >&2; exit 1; }
 /usr/bin/codesign --verify --deep --strict "$TASK_APP"
