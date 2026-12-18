@@ -98,7 +98,13 @@ final class NativeInputEngine: NSObject {
         else if failed { reason = "typing-stopped-after-error" }
         else if waitingForKeyboardAccess { reason = "no-accessibility-permission" }
         else { reason = engine!.passedKeyReason }
-        DiagnosticLog.shared.record("passed-key", ["reason": .code(reason)])
+        guard known == nil, let engine, engine.enabled else {
+            DiagnosticLog.shared.record("passed-key", ["reason": .code(reason)])
+            return
+        }
+        // Typing is on, so the tap saw this key: how it routed the key and what was focused say why.
+        let state = engine.passedKeyState
+        DiagnosticLog.shared.record("passed-key", ["reason": .code(reason), "keys": .code(state.keys), "route": .code(state.route)])
     }
 
     func commitNativeComposition(_ output: NativeNotionOutput) {

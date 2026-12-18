@@ -34,6 +34,8 @@ final class DirectInputTap {
     private let convertSelection: () -> Bool?
     private let latencyLogger: Logger
     private var lastRoutingState: String?
+    /// How the tap routed the latest key: the reason a passed key was not composed.
+    private(set) var keyState: StaticString = "none"
     /// The last key route written to the diagnostic log, and the letters and other keys it has taken since.
     private var loggedRoute: (state: String, target: Int64, keys: Int)?
     private var decisionStarted: TimeInterval = 0
@@ -487,6 +489,7 @@ final class DirectInputTap {
         else if passthroughWord { state = "unowned-word" }
         else if routeChecking { state = "checking-route" }
         else { state = "composing" }
+        keyState = state
         let name = "\(state)", target = event.getIntegerValueField(.eventTargetUnixProcessID)
         if loggedRoute?.state == name, loggedRoute?.target == target { loggedRoute!.keys += 1 }
         else {

@@ -219,6 +219,38 @@ struct DirectFocus {
         return false
     }
 
+    enum MenuKind { case ownsKeyboard, webContent, gone }
+
+    /// A menu inside a web page (ARIA `role="menu"`) leaves the keyboard with the page's focused
+    /// element. It is a DOM element under a web area; a context menu opened over a page is not a
+    /// DOM element. Anything that cannot be read is treated as a menu that owns the keyboard.
+    static func menuKind(_ menu: AXUIElement,
+                         read: (AXUIElement, String) -> (AXError, CFTypeRef?) = readMenuAttribute) -> MenuKind {
+        var node: AXUIElement? = menu
+        var visited: [AXUIElement] = []
+        while let current = node, visited.count < 64, !visited.contains(where: { CFEqual($0, current) }) {
+            let (status, role) = read(current, kAXRoleAttribute)
+            if status == .invalidUIElement, visited.isEmpty { return .gone }
+            guard status == .success, let role = role as? String else { return .ownsKeyboard }
+            if role == "AXWebArea" { return .webContent }
+            // Chromium and WebKit give every DOM element a class list; an NSMenu has no such value.
+            if visited.isEmpty, read(current, "AXDOMClassList").0 != .success { return .ownsKeyboard }
+            if role == kAXWindowRole || role == kAXApplicationRole { return .ownsKeyboard }
+            visited.append(current)
+            let (parentStatus, parent) = read(current, kAXParentAttribute)
+            guard parentStatus == .success, let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { return .ownsKeyboard }
+            node = (parent as! AXUIElement)
+        }
+        return .ownsKeyboard
+    }
+
+    static func readMenuAttribute(_ element: AXUIElement, _ name: String) -> (AXError, CFTypeRef?) {
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return (status, value)
+    }
+
     func validate() throws -> Bool {
         guard let current = try Self.capture(for: keyboardOwnerForFocus ?? pid) else { return false }
         // System-wide focus covers non-activating panels such as Spotlight.

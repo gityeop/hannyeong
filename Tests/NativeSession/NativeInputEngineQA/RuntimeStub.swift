@@ -12,6 +12,7 @@ public struct DirectFailure: Error {
     public static var latest: TypingEngine!
     public private(set) var enabled = false
     public var passedKeyReason: StaticString { "stub" }
+    public var passedKeyState: (keys: StaticString, route: StaticString) { ("stub", "stub") }
     public private(set) var resetCount = 0
     private var owner: ClientOwner?
     private let replaceText: (Int, String) throws -> Void
