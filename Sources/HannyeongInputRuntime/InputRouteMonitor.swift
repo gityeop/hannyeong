@@ -49,7 +49,11 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
     private var refreshReason: RefreshReason = .startup
     private var probing = false
     private var stopped = true
-    private var menuDepth = 0
+    /// Menus announced as opened and not yet closed. One of them blocks the editor behind it.
+    private var openMenus: [AXUIElement] = []
+    /// Menu-closed notifications that named no open menu, until the worker has read what closed.
+    private var unmatchedMenuCloses: [AXUIElement] = []
+    private var lastRouteCode: StaticString = "unknown"
     private var lastTextRoute: Bool?
     private var lastRouteNote: RouteNote?
     private var activePID: pid_t?
@@ -100,18 +104,65 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
     @objc private func producersChanged() { refresh(.keyboardSourcesChanged) }
 
     func resume() {
-        if menuDepth > 0 { logger.notice("Input source resumed; clearing menu state depth=\(self.menuDepth)") }
-        menuDepth = 0
+        if !openMenus.isEmpty { logger.notice("Input source resumed; clearing menu state depth=\(self.openMenus.count)") }
+        clearMenus("input-source-resumed")
         refresh(.sourceResumed)
+    }
+
+    /// The last route result written to the diagnostic log.
+    var routeCode: StaticString { lastRouteCode }
+
+    private func clearMenus(_ reason: StaticString) {
+        if !openMenus.isEmpty { DiagnosticLog.shared.record("menu", ["state": "cleared", "reason": .code(reason), "open": 0]) }
+        openMenus.removeAll()
+        unmatchedMenuCloses.removeAll()
+    }
+
+    /// What the worker read about the open menus and the unmatched menu-closed notifications.
+    private struct MenuReview {
+        var passive: [(menu: AXUIElement, kind: DirectFocus.MenuKind)] = []
+        var closes: [(element: AXUIElement, inWebContent: Bool)] = []
+    }
+
+    private func reviewMenus(_ menus: [AXUIElement], closes: [AXUIElement],
+                             read: (AXUIElement, String) -> (AXError, CFTypeRef?)) -> MenuReview {
+        var review = MenuReview()
+        for menu in menus {
+            let kind = DirectFocus.menuKind(menu, read: read)
+            if kind != .ownsKeyboard { review.passive.append((menu, kind)) }
+        }
+        for element in closes {
+            review.closes.append((element, DirectFocus.menuKind(element, read: read) == .webContent))
+        }
+        return review
+    }
+
+    /// A web page's own menu does not take the keyboard from the page's focused field, and a web
+    /// view can announce one as opened without ever announcing it closed.
+    private func apply(_ review: MenuReview) {
+        for (menu, kind) in review.passive {
+            guard let index = openMenus.firstIndex(where: { CFEqual($0, menu) }) else { continue }
+            openMenus.remove(at: index)
+            DiagnosticLog.shared.record("menu", ["state": "ignored", "reason": kind == .gone ? "gone" : "web-content",
+                                                 "open": .number(openMenus.count)])
+        }
+        for (element, inWebContent) in review.closes {
+            guard let index = unmatchedMenuCloses.firstIndex(where: { CFEqual($0, element) }) else { continue }
+            unmatchedMenuCloses.remove(at: index)
+            // Any other close ends the newest menu, as a count of open menus did.
+            if !inWebContent, !openMenus.isEmpty { openMenus.removeLast() }
+            DiagnosticLog.shared.record("menu", ["state": "closed", "matched": false, "webContent": .flag(inWebContent),
+                                                 "open": .number(openMenus.count)])
+        }
     }
 
     private func eligibleTarget(_ target: DirectFocus?) -> DirectFocus? {
         // A menu blocks the editor behind it, but can own a search editor itself.
-        menuDepth > 0 && target?.isMenuInput != true ? nil : target
+        !openMenus.isEmpty && target?.isMenuInput != true ? nil : target
     }
 
     func initialOpenAIRoute(for pid: pid_t) throws -> DirectFocus? {
-        guard !stopped, menuDepth == 0, activePID == pid, let app = NSWorkspace.shared.frontmostApplication,
+        guard !stopped, openMenus.isEmpty, activePID == pid, let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier == pid, app.bundleIdentifier == TypingEngine.openAIKeyboardBundleID
         else { return nil }
         let target = try DirectFocus.initialOpenAIComposer(pid: pid)
@@ -123,14 +174,18 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
 
     #if DIRECT_INPUT_QA
     private var captureForQA: (() throws -> DirectFocus.Probe)?
+    private var readMenuForQA: ((AXUIElement, String) -> (AXError, CFTypeRef?))?
 
-    func startForQA(capture: @escaping () throws -> DirectFocus.Probe) {
+    func startForQA(readMenu: ((AXUIElement, String) -> (AXError, CFTypeRef?))? = nil,
+                    capture: @escaping () throws -> DirectFocus.Probe) {
         captureForQA = capture
+        readMenuForQA = readMenu
         stopped = false
         refresh(.startup)
     }
 
-    func menuOpenedForQA() { menuDepth += 1 }
+    func menuOpenedForQA() { openMenus.append(AXUIElementCreateSystemWide()) }
+    func receiveForQA(_ name: String, element: AXUIElement) { received(name, element: element) }
     func targetForQA(_ target: DirectFocus?) -> DirectFocus? { eligibleTarget(target) }
     #endif
 
@@ -139,7 +194,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
         activePID = app?.processIdentifier
         foreignKeyboardPID = nil
         foregroundChanged(app)
-        menuDepth = 0
+        clearMenus("app-activated")
         refresh(.appActivated)
     }
 
@@ -159,12 +214,19 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
         let reason = refreshReason
         let activePID = self.activePID
         let requestedKeyboardPID = foreignKeyboardPID
+        let menus = openMenus, menuCloses = unmatchedMenuCloses
         let enqueuedAt = DispatchTime.now().uptimeNanoseconds
         queue.async { [self] in
             let startedAt = DispatchTime.now().uptimeNanoseconds
             var timing = ProbeTiming()
             var focusPID: pid_t?
             var stage = "keyboardSources"
+            var readMenu = DirectFocus.readMenuAttribute
+            #if DIRECT_INPUT_QA
+            if let readMenuForQA { readMenu = readMenuForQA }
+            #endif
+            let menuReview = menus.isEmpty && menuCloses.isEmpty ? MenuReview()
+                : reviewMenus(menus, closes: menuCloses, read: readMenu)
             let result = Result<(DirectFocus.Probe, Set<Int64>), Error> {
                 #if DIRECT_INPUT_QA
                 if let captureForQA {
@@ -197,6 +259,8 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
                 }
                 probing = false
                 guard !stopped else { return }
+                // What an element is does not depend on which probe read it.
+                apply(menuReview)
                 guard generation == epoch else {
                     logProbe("superseded")
                     probe()
@@ -304,6 +368,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
         case .passwordField: result = "password-field"
         case .otherKeyboardOwner: result = "other-keyboard-owner"
         }
+        if case .code(let code) = result { lastRouteCode = code }
         DiagnosticLog.shared.record("route", ["result": result, "role": .system(role), "focus": .app(pid), "active": .app(activePID)])
     }
 
@@ -317,7 +382,8 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
                   target.sheet.map({ CFEqual(element, $0) }) == true else { return }
         }
         if name == kAXMenuOpenedNotification {
-            menuDepth += 1
+            openMenus.append(element)
+            DiagnosticLog.shared.record("menu", ["state": "opened", "open": .number(openMenus.count)])
             if lastTextRoute != false { logger.notice("Input route classified; text=false menu=true") }
             lastTextRoute = false
             noteRoute(activePID, blocked: nil, menu: true)
@@ -326,7 +392,13 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
             changed(nil, true, systemKeyboardPIDs)
             refresh(.menuOpened)
         } else if name == kAXMenuClosedNotification {
-            menuDepth = max(0, menuDepth - 1)
+            if let index = openMenus.firstIndex(where: { CFEqual($0, element) }) {
+                openMenus.remove(at: index)
+                DiagnosticLog.shared.record("menu", ["state": "closed", "matched": true, "open": .number(openMenus.count)])
+            } else if !openMenus.isEmpty {
+                // A web view names its page, not the menu. The worker reads which one closed.
+                unmatchedMenuCloses.append(element)
+            }
             refresh(.menuClosed)
         } else { refresh(.accessibilityChanged) }
     }

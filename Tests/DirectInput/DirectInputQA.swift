@@ -437,6 +437,7 @@ struct DirectInputQA {
         do {
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
                 try diagnosticRouteChecks()
+                try await webMenuChecks()
                 try await slackEmojiSearchChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
@@ -713,6 +714,148 @@ struct DirectInputQA {
         print("PASS diagnostic log: key routes, decisions and model errors without typed text")
     }
 
+    /// The accessibility tree a browser reports, read by the route worker.
+    private final class MenuTree: @unchecked Sendable {
+        private let lock = NSLock()
+        private var roles: [CFHashCode: String] = [:]
+        private var parents: [CFHashCode: AXUIElement] = [:]
+        private var removed: Set<CFHashCode> = []
+        private var dom: Set<CFHashCode> = []
+        func set(_ node: AXUIElement, role: String, parent: AXUIElement? = nil, dom isDOM: Bool = false) {
+            lock.lock(); defer { lock.unlock() }
+            if isDOM { dom.insert(CFHash(node)) }
+            removed.remove(CFHash(node))
+            roles[CFHash(node)] = role
+            parents[CFHash(node)] = parent
+        }
+        func remove(_ node: AXUIElement) { lock.lock(); removed.insert(CFHash(node)); lock.unlock() }
+        func read(_ node: AXUIElement, _ name: String) -> (AXError, CFTypeRef?) {
+            lock.lock(); defer { lock.unlock() }
+            if removed.contains(CFHash(node)) { return (.invalidUIElement, nil) }
+            if name == kAXRoleAttribute { return roles[CFHash(node)].map { (.success, $0 as CFString) } ?? (.cannotComplete, nil) }
+            if name == "AXDOMClassList" { return dom.contains(CFHash(node)) ? (.success, [] as CFArray) : (.noValue, nil) }
+            return parents[CFHash(node)].map { (.success, $0) } ?? (.noValue, nil)
+        }
+    }
+
+    /// A web page's ARIA menu is announced as opened and, after the page navigates or drops the role,
+    /// never as closed. The page's focused field keeps the keyboard, so it must keep composing.
+    @MainActor static func webMenuChecks() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hannyeong-menu-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        DiagnosticLog.shared.open(directory: directory)
+        let nodes = (0..<9).map { AXUIElementCreateApplication(pid_t(21000 + $0)) }
+        let (webMenu, group, page, window, nativeMenu, menuBar, application, closedMenu, contextMenu) =
+            (nodes[0], nodes[1], nodes[2], nodes[3], nodes[4], nodes[5], nodes[6], nodes[7], nodes[8])
+        let tree = MenuTree()
+        tree.set(webMenu, role: kAXMenuRole, parent: group, dom: true)
+        tree.set(group, role: kAXGroupRole, parent: page, dom: true)
+        tree.set(page, role: "AXWebArea", parent: window, dom: true)
+        tree.set(contextMenu, role: kAXMenuRole, parent: page)
+        tree.set(window, role: kAXWindowRole)
+        tree.set(nativeMenu, role: kAXMenuRole, parent: menuBar)
+        tree.set(menuBar, role: kAXMenuBarRole, parent: application)
+        tree.set(application, role: kAXApplicationRole)
+        tree.set(closedMenu, role: kAXMenuRole, parent: application)
+        try require(DirectFocus.menuKind(webMenu, read: tree.read) == .webContent
+                    && DirectFocus.menuKind(page, read: tree.read) == .webContent
+                    && DirectFocus.menuKind(nativeMenu, read: tree.read) == .ownsKeyboard
+                    && DirectFocus.menuKind(contextMenu, read: tree.read) == .ownsKeyboard,
+                    "A page menu, an application menu and a context menu over a page were not told apart")
+        try require(DirectFocus.menuKind(webMenu, read: { _, _ in (.cannotComplete, nil) }) == .ownsKeyboard,
+                    "A menu that could not be read stopped blocking the editor behind it")
+
+        for native in [false, true] {
+            let h = Harness(nativeMode: native); h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            let pid = h.pid
+            let field = AXUIElementCreateApplication(pid)
+            var routes: [Bool] = []
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                if known { routes.append(target != nil) }
+                h.input.updateRoute(target, known: known)
+            }
+            h.routeMonitor = monitor
+            defer { monitor.stop(); h.routeMonitor = nil }
+            monitor.startForQA(readMenu: tree.read) {
+                .init(pid: pid, target: DirectFocus(pid: pid, field: field, window: field, commands: .keyBindings))
+            }
+            /// Waits for the route the focus check settles on after `change`.
+            func route(after change: () -> Void) async throws -> Bool {
+                change()
+                var seen = -1, quiet = 0
+                while quiet < 20 {
+                    try await Task.sleep(for: .milliseconds(2))
+                    quiet = routes.count == seen ? quiet + 1 : 0
+                    seen = routes.count
+                }
+                return try routes.last ?? { throw DirectFailure(detail: "The focus check never finished") }()
+            }
+            func typesHangul() -> Bool {
+                h.text = ""
+                h.type("so")
+                defer { h.input.reset(); h.text = "" }
+                return h.text == "내"
+            }
+            /// The focused field composes exactly when no menu holds the keyboard.
+            func expect(composing: Bool, _ message: String, after change: () -> Void = {}) async throws {
+                let open = try await route(after: change)
+                let hangul = typesHangul()
+                try require(open == composing && hangul == composing, "\(message) (route=\(open) hangul=\(hangul))")
+            }
+            try await expect(composing: true, "The focused field did not compose before any menu")
+
+            // The page shows a menu and navigates away: opened, never closed.
+            try await expect(composing: true, "Keys passed through as English after a web page's menu opened and never closed") {
+                monitor.receiveForQA(kAXMenuOpenedNotification, element: webMenu)
+            }
+
+            // An application menu still blocks the editor behind it, also while a page's menu closes.
+            try await expect(composing: false, "An open application menu allowed text conversion") {
+                monitor.receiveForQA(kAXMenuOpenedNotification, element: nativeMenu)
+            }
+            monitor.receiveForQA(kAXMenuOpenedNotification, element: webMenu)
+            try await expect(composing: false, "A web page's menu-closed notification closed an application menu") {
+                monitor.receiveForQA(kAXMenuClosedNotification, element: page)
+            }
+            try await expect(composing: true, "Closing the application menu did not resume Hangul typing") {
+                monitor.receiveForQA(kAXMenuClosedNotification, element: nativeMenu)
+            }
+
+            // A context menu opened over the page is not the page's own menu.
+            try await expect(composing: false, "A context menu over a web page allowed text conversion") {
+                monitor.receiveForQA(kAXMenuOpenedNotification, element: contextMenu)
+            }
+            try await expect(composing: true, "Closing the context menu did not resume Hangul typing") {
+                monitor.receiveForQA(kAXMenuClosedNotification, element: contextMenu)
+            }
+
+            // A close that names another element still ends the newest application menu.
+            try await expect(composing: false, "An open application menu allowed text conversion") {
+                monitor.receiveForQA(kAXMenuOpenedNotification, element: nativeMenu)
+            }
+            try await expect(composing: true, "A menu-closed notification for another element left the menu state open") {
+                monitor.receiveForQA(kAXMenuClosedNotification, element: closedMenu)
+            }
+
+            // A popup menu that was destroyed without a close no longer blocks at the next focus check.
+            try await expect(composing: false, "An open popup menu allowed text conversion") {
+                monitor.receiveForQA(kAXMenuOpenedNotification, element: closedMenu)
+            }
+            tree.remove(closedMenu)
+            try await expect(composing: true, "A destroyed menu kept blocking Hangul typing") { monitor.refresh() }
+            tree.set(closedMenu, role: kAXMenuRole, parent: application)
+            try require(h.errors.isEmpty && h.input.enabled, "Menu handling stopped the engine")
+        }
+        DiagnosticLog.shared.flush()
+        let log = try String(contentsOf: directory.appendingPathComponent("diagnostic.log"), encoding: .utf8)
+        try require(log.contains("menu state=opened open=1") && log.contains("menu state=ignored reason=web-content open=0")
+                    && log.contains("menu state=closed matched=false webContent=true open=1")
+                    && log.contains("menu state=ignored reason=gone open=0") && log.allSatisfy(\.isASCII),
+                    "The diagnostic log missed a menu state: \(log)")
+        print("PASS web page menus: a page menu that never closes keeps Hangul typing; application menus still block; menu states are logged")
+    }
+
     @MainActor static func registeredEntityChecks(_ runtime: DirectRuntime, settings: RegisteredEntitySettings) async throws {
         let cases = [
             ("gptdms ", "gpt은 "), ("gptgkrh ", "gpt하고 "), ("gptrk ", "gpt가 "),
@@ -955,6 +1098,7 @@ struct DirectInputQA {
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
         try menuFocusChecks()
+        try await webMenuChecks()
         do {
             let h = Harness(); h.input.enableForQA(); h.input.beginRouteCheck(); h.type("rmflrh")
             let field = AXUIElementCreateApplication(h.pid)

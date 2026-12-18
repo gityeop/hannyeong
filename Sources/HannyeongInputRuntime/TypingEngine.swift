@@ -26,6 +26,8 @@ public final class TypingEngine {
     public var onPreview: ((String, String) -> Void)?
     public var enabled: Bool { input.enabled }
     public var passedKeyReason: StaticString { input.passedKeyReason }
+    /// How the event tap routed the passed key, and what the focused element last was.
+    public var passedKeyState: (keys: StaticString, route: StaticString) { (input.keyState, routeMonitor.routeCode) }
 
     public convenience init(resources: URL, changed: @escaping (Bool) -> Void, failure: @escaping (Error) -> Void) throws {
         try self.init(runtime: DirectRuntime.installed(resources: resources), sourceID: Self.directSourceID,
