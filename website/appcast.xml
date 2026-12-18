@@ -3,6 +3,21 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.33</title>
+            <pubDate>Fri, 18 Dec 2026 12:05:08 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>196</sparkle:version>
+            <sparkle:shortVersionString>0.4.33</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.33</h2>
+<ul>
+<li><strong>브라우저에서 메뉴를 쓴 뒤 한글이 입력되지 않고 영어로만 쳐지던 문제를 고쳤습니다.</strong></li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.33/Hannyeong-0.4.33-arm64.zip" length="53781849" type="application/octet-stream" sparkle:edSignature="1mgTGywseWQiXOIZX9cnMwkFyJikCQbLIAYG9yYpoIXGJS4Deu+7ocbpJahc8dP5KLyd7z/0xX+1FrIk1KEMCw=="/>
+        </item>
+        <item>
             <title>0.4.32</title>
             <pubDate>Thu, 17 Dec 2026 11:02:37 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
