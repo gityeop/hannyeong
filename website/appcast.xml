@@ -3,6 +3,22 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.34</title>
+            <pubDate>Mon, 21 Dec 2026 16:49:02 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>197</sparkle:version>
+            <sparkle:shortVersionString>0.4.34</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.34</h2>
+<ul>
+<li><strong>시스템 설정의 일부 입력란에서 한녕이 작동하지 않고 영어로만 쳐지던 문제를 고쳤습니다.</strong></li>
+<li><strong>입력란을 누르고 바로 칠 때 첫 글자가 영어로 타이핑되던 문제를 고쳤습니다.</strong></li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.34/Hannyeong-0.4.34-arm64.zip" length="53792842" type="application/octet-stream" sparkle:edSignature="+VPZtQVuQ3j8xsdDd6w8wYXzqY7gB0aBvy05iPiQcEjlKQZigjlcI2dfVBu7h4gPPpFGU4xf9Ok5x9kdvA7gBQ=="/>
+        </item>
+        <item>
             <title>0.4.33</title>
             <pubDate>Fri, 18 Dec 2026 12:05:08 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
