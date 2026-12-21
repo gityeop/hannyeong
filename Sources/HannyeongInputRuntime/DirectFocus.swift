@@ -104,11 +104,31 @@ struct DirectFocus {
             target.keyboardTargets = Set(NSRunningApplication.runningApplications(withBundleIdentifier: serviceID)
                 .filter { $0.bundleURL?.path == servicePath }.map { Int64($0.processIdentifier) })
         }
+        target.keyboardTargets.formUnion(settingsPaneKeyboardTargets(host: host))
         if let keyboardPID {
             guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil, blocked: .otherKeyboardOwner) }
             target.keyboardOwnerForFocus = keyboardPID
         }
         return .init(pid: pid, target: target)
+    }
+
+    /// System Settings draws each pane in its own extension process. AX reports the pane's fields
+    /// under System Settings, while their keys go to the extension.
+    static func settingsPaneKeyboardTargets(
+        host: String?,
+        running: () -> [(pid: pid_t, bundle: URL?)] = {
+            NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleURL) }
+        },
+        extensionPoint: (URL) -> String? = { bundle in
+            let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
+            return (info?["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String
+        }
+    ) -> Set<Int64> {
+        guard host == "com.apple.systempreferences" else { return [] }
+        return Set(running().filter { app in
+            guard let bundle = app.bundle, bundle.path.hasPrefix("/System/Library/ExtensionKit/Extensions/") else { return false }
+            return extensionPoint(bundle) == "com.apple.Settings.extension.ui"
+        }.map { Int64($0.pid) })
     }
 
     /// Slack's emoji and GIF pickers take Left and Right from their search field, so a word there

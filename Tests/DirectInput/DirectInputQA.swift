@@ -19,6 +19,8 @@ private final class FocusChecks: @unchecked Sendable {
     private var windowPresent = true
     private var remoteSheet = false
     var hostBundleID: String?
+    /// The field belongs to the app at `pid + 1`, and its keys go to `pid`.
+    var keysGoToPaneProcess = false
     var usesRemoteSheet: Bool {
         get { lock.lock(); defer { lock.unlock() }; return remoteSheet }
         set { lock.lock(); defer { lock.unlock() }; remoteSheet = newValue }
@@ -57,13 +59,14 @@ private final class FocusChecks: @unchecked Sendable {
         guard text else { return nil }
         if failed { throw DirectFocus.RouteError(detail: "QA AX communication failure") }
         let element = AXUIElementCreateApplication(pid)
-        var focus = DirectFocus(pid: usesRemoteSheet ? pid + 1 : pid, field: element,
+        var focus = DirectFocus(pid: usesRemoteSheet || keysGoToPaneProcess ? pid + 1 : pid, field: element,
                                 window: hasWindow ? element : nil, commands: .keyBindings)
         focus.hostBundleID = hostBundleID
         if usesRemoteSheet {
             focus.sheet = AXUIElementCreateApplication(pid + 2)
             focus.keyboardTargets = [Int64(pid)]
         }
+        if keysGoToPaneProcess { focus.keyboardTargets = [Int64(pid)] }
         return focus
     }
     func caretBounds() -> CGRect {
@@ -439,6 +442,7 @@ struct DirectInputQA {
                 try diagnosticRouteChecks()
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
+                try await settingsPaneChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -1095,6 +1099,7 @@ struct DirectInputQA {
         try await eventTapRecoveryChecks()
         try await notionNativeDeliveryChecks()
         try await savePanelFocusChecks()
+        try await settingsPaneChecks()
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
         try menuFocusChecks()
@@ -2042,6 +2047,53 @@ struct DirectInputQA {
             h.input.reset(); try await h.resolve("s")
         }
         print("PASS save filename/hosted sheet: missing AXWindow, AppKit keyboard transport, automatic conversion/right Command, native reversal without selection events, ordinary sheets unchanged, foreign PID and changed field/window/sheet rejection, AX errors propagate")
+    }
+
+    /// PER-70: System Settings' "menu title" field belongs to the Keyboard pane's extension process.
+    @MainActor static func settingsPaneChecks() async throws {
+        let settings = "com.apple.systempreferences"
+        let extensions = "/System/Library/ExtensionKit/Extensions"
+        let running: [(pid: pid_t, bundle: URL?)] = [
+            (501, URL(fileURLWithPath: "/System/Applications/System Settings.app")),
+            (502, URL(fileURLWithPath: "\(extensions)/KeyboardSettings.appex")),
+            (503, URL(fileURLWithPath: "\(extensions)/KeyboardSettingsIntents.appex")),
+            (504, URL(fileURLWithPath: "/Applications/Other.app/Contents/Extensions/KeyboardSettings.appex")),
+            (505, nil),
+        ]
+        func point(_ bundle: URL) -> String? {
+            bundle.lastPathComponent == "KeyboardSettingsIntents.appex" ? "com.apple.appintents-extension" : "com.apple.Settings.extension.ui"
+        }
+        try require(DirectFocus.settingsPaneKeyboardTargets(host: settings, running: { running }, extensionPoint: point) == [502],
+                    "System Settings did not accept exactly its own pane extensions as keyboard targets")
+        try require(DirectFocus.settingsPaneKeyboardTargets(host: "com.apple.TextEdit", running: { running }, extensionPoint: point).isEmpty,
+                    "Another app accepted a System Settings pane as its keyboard target")
+        for native in [false, true] { for declared in [false, true] {
+            let h = Harness(nativeMode: native)
+            h.input.enableForQA()
+            h.focusChecks.hostBundleID = settings
+            h.focusChecks.keysGoToPaneProcess = declared
+            let pane = h.pid, host = h.pid + 1
+            let field = AXUIElementCreateApplication(pane)
+            var route = DirectFocus(pid: host, field: field, window: field, commands: .keyBindings)
+            route.hostBundleID = settings
+            guard declared else {
+                h.input.updateRoute(route, known: true)
+                h.type("s")
+                try require(h.text == "s" && "\(h.input.keyState)" == "target-mismatch",
+                            "A field whose keys go to an undeclared process was composed")
+                continue
+            }
+            route.keyboardTargets = DirectFocus.settingsPaneKeyboardTargets(
+                host: settings, running: { [(pane, URL(fileURLWithPath: "\(extensions)/KeyboardSettings.appex"))] },
+                extensionPoint: point)
+            h.input.updateRoute(route, known: true)
+            h.type("s"); try await h.resolve("s"); h.flushWake()
+            h.type("o"); try await h.resolve("내"); h.flushWake()
+            try require(h.text == "내" && "\(h.input.keyState)" == "composing" && h.errors.isEmpty,
+                        "A System Settings pane field was left in English: keys=\(h.input.keyState)")
+            h.input.reset()
+        } }
+        print("PASS System Settings pane fields: keys sent to the pane's extension process are composed, other processes are not accepted")
     }
 
     @MainActor static func nativeBackspaceChecks() async throws {
