@@ -158,6 +158,11 @@ final class InputController: IMKInputController, SelectionConverting {
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        // A System Settings pane field leaves direct input once a replacement there is not applied.
+        if directMode, isActiveController, let client = sender as? any IMKTextInput,
+           MarkedTextHost.contains(client.bundleIdentifier()) {
+            synchronizeMode(for: client)
+        }
         if directMode {
             if let event, event.type == .keyDown, var output = nativeOutput {
                 if output.usesClientRoute {

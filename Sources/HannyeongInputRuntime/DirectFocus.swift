@@ -17,6 +17,8 @@ struct DirectFocus {
     let commands: KeyboardOutput.Commands
     var sheet: AXUIElement?
     var keyboardTargets: Set<Int64> = []
+    /// The System Settings pane processes whose fields this route may edit.
+    var settingsPaneTargets: Set<Int64> = []
     var hostBundleID: String?
     var isMenuInput = false
     var usesOpenAIKeyboardRoute = false
@@ -104,6 +106,7 @@ struct DirectFocus {
             target.keyboardTargets = Set(NSRunningApplication.runningApplications(withBundleIdentifier: serviceID)
                 .filter { $0.bundleURL?.path == servicePath }.map { Int64($0.processIdentifier) })
         }
+        target.settingsPaneTargets = SettingsPane.keyboardTargets(host: host)
         if let keyboardPID {
             guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil, blocked: .otherKeyboardOwner) }
             target.keyboardOwnerForFocus = keyboardPID
@@ -275,7 +278,8 @@ struct DirectFocus {
     }
 
     func acceptsKeyboardTarget(_ targetPID: Int64) -> Bool {
-        (!usesOpenAIKeyboardRoute && targetPID <= 0) || targetPID == Int64(pid) || keyboardTargets.contains(targetPID)
+        (!usesOpenAIKeyboardRoute && targetPID <= 0) || targetPID == Int64(pid) || keyboardTargets.contains(targetPID) ||
+            settingsPaneTargets.contains(targetPID)
     }
 
     static func inputSheet(for field: AXUIElement,
@@ -382,19 +386,5 @@ enum DirectInputSource {
         guard let source = sources.first else { throw DirectFailure(detail: "The requested keyboard source is unavailable.") }
         let status = TISSelectInputSource(source)
         guard status == noErr else { throw DirectFailure(detail: "Keyboard source selection failed (\(status)).") }
-    }
-}
-
-/// System Settings draws each pane in its own extension process. Accessibility reports a pane's
-/// field under System Settings, but its keys go to the extension, and the field ignores the
-/// Shift-Left keys that select a word before it is replaced. Such a field is composed through
-/// its input client instead, so the event tap must keep passing its keys.
-public enum SettingsPane {
-    public static func contains(bundle: URL?, extensionPoint: (URL) -> String? = { bundle in
-        let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
-        return (info?["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String
-    }) -> Bool {
-        guard let bundle, bundle.path.hasPrefix("/System/Library/ExtensionKit/Extensions/") else { return false }
-        return extensionPoint(bundle) == "com.apple.Settings.extension.ui"
     }
 }

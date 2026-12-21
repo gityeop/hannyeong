@@ -4,7 +4,8 @@ import HannyeongInputRuntime
 /// Games draw their own chat box, and Keynote, Pages and Numbers edit text on a canvas: both take
 /// IMK marked text but expose no accessibility text field (iWork focuses a bare AXScrollArea),
 /// so direct input never finds a route there and passes the keys through as ABC.
-/// A System Settings pane has a text field, but it ignores the keys that select a word to replace.
+/// A System Settings pane field is edited in place by direct input until a replacement there is
+/// not applied (`SettingsPane.editsInPlace`); after that it composes here.
 /// These hosts compose through the IMK client instead, without committed-text edits.
 @MainActor
 enum MarkedTextHost {
@@ -19,7 +20,12 @@ enum MarkedTextHost {
 
     static func contains(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
         guard let bundleID else { return false }
-        return gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) || kind(bundleID, bundleURL) != .none
+        if gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) { return true }
+        switch kind(bundleID, bundleURL) {
+        case .none: return false
+        case .game: return true
+        case .settingsPane: return !SettingsPane.editsInPlace
+        }
     }
 
     /// Canvas editors span many lines and handle ⌥⌫/⌘⌫ themselves; only game chat boxes need them emulated.
@@ -46,7 +52,7 @@ enum MarkedTextHost {
         return kind
     }
 
-    private static func runningBundle(_ bundleID: String) -> URL? {
+    private nonisolated static func runningBundle(_ bundleID: String) -> URL? {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
     }
 
