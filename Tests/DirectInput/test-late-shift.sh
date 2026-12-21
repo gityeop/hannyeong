@@ -17,6 +17,6 @@ xcrun clang -fobjc-arc -Wno-protocol -c Tests/NativeSession/NativeTextView.m -o 
 sed -e 's/^@main$//' -e 's/^private final class /final class /' Tests/DirectInput/DirectInputQA.swift > "$TASK_QA/DirectInputHarness.swift"
 xcrun swiftc "${module_flags[@]}" -import-objc-header Tests/NativeSession/NativeTextView.h \
     -lHannyeongInputRuntime -lHannyeongCore -lhangul -framework AppKit -framework Carbon -framework InputMethodKit \
-    Sources/Hannyeong/{CorrectionStore,NativeNotionOutput}.swift Tests/NativeSession/CachedSelectionTextView.swift \
+    Sources/Hannyeong/{CorrectionStore,NativeNotionOutput,MarkedTextHost}.swift Tests/NativeSession/CachedSelectionTextView.swift \
     "$TASK_QA/DirectInputHarness.swift" Tests/DirectInput/LateShiftQA.swift "$TASK_QA/NativeTextView.o" -o "$TASK_QA/LateShiftQA"
 "$TASK_QA/LateShiftQA" "${1:-$HOME/Library/Input Methods/Hannyeong.app/Contents/Resources}"
