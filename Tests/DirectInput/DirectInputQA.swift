@@ -488,7 +488,8 @@ struct DirectInputQA {
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
                 try await settingsPaneChecks()
-                        try await typingRecordChecks()
+                try await failedInspectionChecks()
+                try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
                 try await clientCommandDeleteChecks()
@@ -1083,6 +1084,45 @@ struct DirectInputQA {
         print("PASS Direct user entity add, rename, removal, and exact corrections")
     }
 
+    /// A busy app can fail the focus read made when a field takes the focus, and sends no further
+    /// notification. The field must be found before the first key, not by it.
+    @MainActor static func failedInspectionChecks() async throws {
+        for failures in [1, 3] {
+            let h = Harness(nativeMode: true)
+            h.input.enableForQA()
+            let pid = h.pid
+            let focus = FocusChecks()
+            var routeUpdates: [Bool] = []
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                if known { routeUpdates.append(target != nil) }
+                h.input.updateRoute(target, known: known)
+            }
+            h.routeMonitor = monitor
+            defer { monitor.stop(); h.routeMonitor = nil }
+            monitor.startForQA {
+                focus.failsAX = focus.captureCount < failures
+                return .init(pid: pid, target: try focus.capture(pid))
+            }
+            for _ in 0..<1500 where routeUpdates.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+            try require(routeUpdates == [true] && focus.captureCount == failures + 1,
+                        "A failed focus read was not read again: reads=\(focus.captureCount) routes=\(routeUpdates)")
+            h.type("r")
+            try await h.resolve("ㄱ")
+            h.flushWake()
+            try require(h.text == "ㄱ" && h.errors.isEmpty, "The first key after a failed focus read was not composed: \(h.text)")
+        }
+        do {
+            let focus = FocusChecks()
+            focus.failsAX = true
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: {}) { _, _, _ in }
+            defer { monitor.stop() }
+            monitor.startForQA { .init(pid: 1, target: try focus.capture(1)) }
+            try await Task.sleep(for: .milliseconds(2500))
+            try require(focus.captureCount == 4, "An app that never answers was read \(focus.captureCount) times")
+        }
+        print("PASS a failed focus read is read again before the first key; an app that never answers is left alone")
+    }
+
     @MainActor private static func routeChecksDuringTyping() async throws {
         for focusChanged in [false, true] {
             let h = Harness(nativeMode: true)
@@ -1138,6 +1178,7 @@ struct DirectInputQA {
 
     @MainActor static func run() async throws {
         try await routeChecksDuringTyping()
+        try await failedInspectionChecks()
         try await nativeBackspaceChecks()
         try await clientCommandDeleteChecks()
         try await clientOwnedDeliveryChecks()

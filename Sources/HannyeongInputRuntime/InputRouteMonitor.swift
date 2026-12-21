@@ -49,6 +49,11 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
     private var refreshReason: RefreshReason = .startup
     private var probing = false
     private var stopped = true
+    /// Focus reads that have failed in a row. A busy app can fail the read made when a field takes
+    /// the focus and then send no further notification, which would leave the field unknown until
+    /// the first key arrived and passed through as English.
+    private var failedProbes = 0
+    private static let probeRetryDelays: [TimeInterval] = [0.15, 0.4, 1]
     /// Menus announced as opened and not yet closed. One of them blocks the editor behind it.
     private var openMenus: [AXUIElement] = []
     /// Menu-closed notifications that named no open menu, until the worker has read what closed.
@@ -203,6 +208,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
         if probing && reason == .keyWhileChecking { return }
         generation += 1
         refreshReason = reason
+        failedProbes = 0
         if foreignKeyboardPID == nil || textTarget?.usesOpenAIKeyboardRoute != true { checking() }
         guard !probing else { return }
         probe()
@@ -269,6 +275,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
                 switch result {
                 case .success(let (focus, keyboardPIDs)):
                     logProbe("applied")
+                    failedProbes = 0
                     systemKeyboardPIDs = keyboardPIDs
                     let target = eligibleTarget(focus.target)
                     // A foreign non-editor can own a shortcut while the OpenAI field keeps its word.
@@ -289,8 +296,21 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
                     else if let failure = error as? DirectFailure { logger.error("Input route inspection failed: \(failure.detail, privacy: .public) id=\(epoch)") }
                     else { logger.error("Input route inspection failed: \(String(describing: error), privacy: .private) id=\(epoch)") }
                     if requestedKeyboardPID == nil || textTarget?.usesOpenAIKeyboardRoute != true { checking() }
+                    retryFailedProbe(epoch)
                 }
             }
+        }
+    }
+
+    /// Reads the focus again on the worker, off the key path. A newer refresh replaces the retry,
+    /// and an app that keeps failing is left until its next focus, key or activation event.
+    private func retryFailedProbe(_ epoch: Int) {
+        guard failedProbes < Self.probeRetryDelays.count else { return }
+        let delay = Self.probeRetryDelays[failedProbes]
+        failedProbes += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+            guard !stopped, !probing, generation == epoch else { return }
+            probe()
         }
     }
 
