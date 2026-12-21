@@ -2172,7 +2172,7 @@ struct DirectInputQA {
                     !SettingsPane.contains(bundle: moved, extensionPoint: { _ in "com.apple.preference.sharing.service" }) &&
                     !SettingsPane.contains(bundle: service, extensionPoint: { _ in "com.apple.Settings.extension.ui" }),
                     "The Sharing pane's service extension was not recognised exactly")
-        let withService = running + [(505, sharing), (506, service)]
+        let withService: [(pid: pid_t, bundle: URL?)] = running + [(505, sharing), (506, service)]
         try require(SettingsPane.keyboardTargets(host: "com.apple.Sharing-Settings.extension", bundle: sharing,
                                                  running: { withService }, isPane: isPaneOrService) == [502, 505, 506] &&
                     SettingsPane.keyboardTargets(host: "com.apple.TextEdit", bundle: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
