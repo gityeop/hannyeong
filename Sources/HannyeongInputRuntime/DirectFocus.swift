@@ -91,7 +91,8 @@ struct DirectFocus {
             throw RouteError(detail: "Reading input editing capabilities failed (AX \(capabilityStatus.rawValue)).")
         }
         let window = try inputWindow(for: field)
-        let host = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let owner = NSRunningApplication(processIdentifier: pid)
+        let host = owner?.bundleIdentifier
         var target = DirectFocus(pid: pid, field: field, window: window,
                                  commands: commands(role: roleName, writable: valueWritable.boolValue, host: host))
         target.hostBundleID = host
@@ -106,7 +107,7 @@ struct DirectFocus {
             target.keyboardTargets = Set(NSRunningApplication.runningApplications(withBundleIdentifier: serviceID)
                 .filter { $0.bundleURL?.path == servicePath }.map { Int64($0.processIdentifier) })
         }
-        target.settingsPaneTargets = SettingsPane.keyboardTargets(host: host)
+        target.settingsPaneTargets = SettingsPane.keyboardTargets(host: host, bundle: owner?.bundleURL)
         if let keyboardPID {
             guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil, blocked: .otherKeyboardOwner) }
             target.keyboardOwnerForFocus = keyboardPID

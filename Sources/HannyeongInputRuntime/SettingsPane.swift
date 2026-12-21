@@ -2,9 +2,10 @@ import AppKit
 import ApplicationServices
 
 /// System Settings draws each pane in its own extension process. Accessibility reports a pane's
-/// field under System Settings, but its keys go to the extension. The field takes inserted text
-/// and ignores the Shift-Left keys that select a word before it is replaced, so the event tap
-/// selects there through accessibility and lets the inserted text replace the selection.
+/// field under System Settings or under the pane's process, but its keys go to an extension.
+/// The field takes inserted text and ignores the Shift-Left keys that select a word before it is
+/// replaced, so the event tap selects there through accessibility and lets the inserted text
+/// replace the selection.
 public enum SettingsPane {
     struct EditFailure: Error {}
 
@@ -35,19 +36,32 @@ public enum SettingsPane {
     static func restoreInPlaceEditingForQA() { lock.lock(); abandoned = false; lock.unlock() }
     #endif
 
+    /// Where a pane's process lives and the extension point it serves. The Sharing pane shows Media
+    /// Sharing from a service extension of its own: accessibility reports that sheet's field under
+    /// the pane's process, and its keys go to the service's.
+    private static let extensions = [
+        (directory: "/System/Library/ExtensionKit/Extensions/", point: "com.apple.Settings.extension.ui"),
+        (directory: "/System/Library/PrivateFrameworks/", point: "com.apple.preference.sharing.service"),
+    ]
+
     public static func contains(bundle: URL?, extensionPoint: (URL) -> String? = { bundle in
         let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
         return (info?["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String
+            ?? (info?["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String
     }) -> Bool {
-        guard let bundle, bundle.path.hasPrefix("/System/Library/ExtensionKit/Extensions/") else { return false }
-        return extensionPoint(bundle) == "com.apple.Settings.extension.ui"
+        guard let bundle else { return false }
+        let places = extensions.filter { bundle.path.hasPrefix($0.directory) }
+        guard !places.isEmpty else { return false }
+        let point = extensionPoint(bundle)
+        return places.contains { $0.point == point }
     }
 
-    /// The pane processes that receive the keys of a System Settings field.
-    static func keyboardTargets(host: String?, running: () -> [(pid: pid_t, bundle: URL?)] = {
+    /// The pane processes that receive the keys of a System Settings field. `bundle` is the
+    /// process accessibility reports the field under: System Settings, or a pane's own process.
+    static func keyboardTargets(host: String?, bundle: URL?, running: () -> [(pid: pid_t, bundle: URL?)] = {
         NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleURL) }
     }, isPane: (URL?) -> Bool = { contains(bundle: $0) }) -> Set<Int64> {
-        guard host == "com.apple.systempreferences", editsInPlace else { return [] }
+        guard editsInPlace, host == "com.apple.systempreferences" || isPane(bundle) else { return [] }
         return Set(running().filter { isPane($0.bundle) }.map { Int64($0.pid) })
     }
 

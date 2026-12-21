@@ -488,6 +488,7 @@ struct DirectInputQA {
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
                 try await settingsPaneChecks()
+                try await failedInspectionChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -1083,6 +1084,45 @@ struct DirectInputQA {
         print("PASS Direct user entity add, rename, removal, and exact corrections")
     }
 
+    /// A busy app can fail the focus read made when a field takes the focus, and sends no further
+    /// notification. The field must be found before the first key, not by it.
+    @MainActor static func failedInspectionChecks() async throws {
+        for failures in [1, 3] {
+            let h = Harness(nativeMode: true)
+            h.input.enableForQA()
+            let pid = h.pid
+            let focus = FocusChecks()
+            var routeUpdates: [Bool] = []
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                if known { routeUpdates.append(target != nil) }
+                h.input.updateRoute(target, known: known)
+            }
+            h.routeMonitor = monitor
+            defer { monitor.stop(); h.routeMonitor = nil }
+            monitor.startForQA {
+                focus.failsAX = focus.captureCount < failures
+                return .init(pid: pid, target: try focus.capture(pid))
+            }
+            for _ in 0..<1500 where routeUpdates.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+            try require(routeUpdates == [true] && focus.captureCount == failures + 1,
+                        "A failed focus read was not read again: reads=\(focus.captureCount) routes=\(routeUpdates)")
+            h.type("r")
+            try await h.resolve("ㄱ")
+            h.flushWake()
+            try require(h.text == "ㄱ" && h.errors.isEmpty, "The first key after a failed focus read was not composed: \(h.text)")
+        }
+        do {
+            let focus = FocusChecks()
+            focus.failsAX = true
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: {}) { _, _, _ in }
+            defer { monitor.stop() }
+            monitor.startForQA { .init(pid: 1, target: try focus.capture(1)) }
+            try await Task.sleep(for: .milliseconds(2500))
+            try require(focus.captureCount == 4, "An app that never answers was read \(focus.captureCount) times")
+        }
+        print("PASS a failed focus read is read again before the first key; an app that never answers is left alone")
+    }
+
     @MainActor private static func routeChecksDuringTyping() async throws {
         for focusChanged in [false, true] {
             let h = Harness(nativeMode: true)
@@ -1138,6 +1178,7 @@ struct DirectInputQA {
 
     @MainActor static func run() async throws {
         try await routeChecksDuringTyping()
+        try await failedInspectionChecks()
         try await nativeBackspaceChecks()
         try await clientCommandDeleteChecks()
         try await clientOwnedDeliveryChecks()
@@ -2116,9 +2157,34 @@ struct DirectInputQA {
         }
         let running: [(pid: pid_t, bundle: URL?)] = [(501, bundles["com.apple.systempreferences"]), (502, pane),
                                                      (503, bundles["qa.settings.intents"]), (504, nil)]
-        try require(SettingsPane.keyboardTargets(host: "com.apple.systempreferences", running: { running }, isPane: isPane) == [502] &&
-                    SettingsPane.keyboardTargets(host: "com.apple.TextEdit", running: { running }, isPane: isPane).isEmpty,
+        try require(SettingsPane.keyboardTargets(host: "com.apple.systempreferences", bundle: bundles["com.apple.systempreferences"],
+                                                 running: { running }, isPane: isPane) == [502] &&
+                    SettingsPane.keyboardTargets(host: "com.apple.TextEdit", bundle: nil, running: { running }, isPane: isPane).isEmpty,
                     "The pane processes of System Settings were not exactly its keyboard targets")
+        // The Sharing pane shows Media Sharing from a service extension: accessibility reports the
+        // library name field under the pane's process, and its keys go to the service's.
+        let sharing = URL(fileURLWithPath: "\(extensions)/Sharing.appex")
+        let service = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/AMPSharing.framework/Versions/A/PlugIns/SharingPrefsExtension.appex")
+        func servicePoint(_ bundle: URL) -> String? { bundle == service ? "com.apple.preference.sharing.service" : point(bundle) }
+        func isPaneOrService(_ bundle: URL?) -> Bool { SettingsPane.contains(bundle: bundle, extensionPoint: servicePoint) }
+        let moved = URL(fileURLWithPath: "/Applications/Other.app/Contents/PlugIns/SharingPrefsExtension.appex")
+        try require(isPaneOrService(service) &&
+                    !SettingsPane.contains(bundle: moved, extensionPoint: { _ in "com.apple.preference.sharing.service" }) &&
+                    !SettingsPane.contains(bundle: service, extensionPoint: { _ in "com.apple.Settings.extension.ui" }),
+                    "The Sharing pane's service extension was not recognised exactly")
+        let withService: [(pid: pid_t, bundle: URL?)] = running + [(505, sharing), (506, service)]
+        try require(SettingsPane.keyboardTargets(host: "com.apple.Sharing-Settings.extension", bundle: sharing,
+                                                 running: { withService }, isPane: isPaneOrService) == [502, 505, 506] &&
+                    SettingsPane.keyboardTargets(host: "com.apple.TextEdit", bundle: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
+                                                 running: { withService }, isPane: isPaneOrService).isEmpty,
+                    "A field owned by a pane's process did not take the keys of the pane's service")
+        for real in [sharing, service, pane] where FileManager.default.fileExists(atPath: real.path) {
+            try require(SettingsPane.contains(bundle: real), "\(real.lastPathComponent) on this Mac was not recognised")
+        }
+        let serviceID = "com.apple.preferences.sharing.SharingPrefsExtension"
+        try require(!MarkedTextHost.contains(serviceID, bundleURL: { _ in service }) &&
+                    MarkedTextHost.deletesWords(serviceID, bundleURL: { _ in service }),
+                    "The Sharing pane's service left direct input while replacements still apply")
         let installed = "com.apple.Keyboard-Settings.extension"
         try require(!MarkedTextHost.contains(installed, bundleURL: { bundles[$0] }) &&
                     MarkedTextHost.deletesWords(installed, bundleURL: { bundles[$0] }),
