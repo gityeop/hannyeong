@@ -1,8 +1,10 @@
 import AppKit
+import HannyeongInputRuntime
 
 /// Games draw their own chat box, and Keynote, Pages and Numbers edit text on a canvas: both take
 /// IMK marked text but expose no accessibility text field (iWork focuses a bare AXScrollArea),
 /// so direct input never finds a route there and passes the keys through as ABC.
+/// A System Settings pane has a text field, but it ignores the keys that select a word to replace.
 /// These hosts compose through the IMK client instead, without committed-text edits.
 @MainActor
 enum MarkedTextHost {
@@ -12,22 +14,40 @@ enum MarkedTextHost {
         // The Creator Studio editions ("Pages Creator Studio.app") drop the iWork prefix.
         "com.apple.Keynote", "com.apple.Pages", "com.apple.Numbers",
     ]
-    private static var categories: [String: Bool] = [:]
+    private enum Kind { case none, game, settingsPane }
+    private static var kinds: [String: Kind] = [:]
 
-    static func contains(_ bundleID: String?) -> Bool {
+    static func contains(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
         guard let bundleID else { return false }
-        if gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) { return true }
-        if let known = categories[bundleID] { return known }
-        let category = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
-            .flatMap(Bundle.init(url:))?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
-        let game = isGameCategory(category)
-        categories[bundleID] = game
-        return game
+        return gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) || kind(bundleID, bundleURL) != .none
     }
 
     /// Canvas editors span many lines and handle ⌥⌫/⌘⌫ themselves; only game chat boxes need them emulated.
     static func isCanvasEditor(_ bundleID: String?) -> Bool {
         bundleID.map(canvasEditorBundleIDs.contains) ?? false
+    }
+
+    /// A System Settings pane field is an ordinary text field that deletes words itself.
+    static func deletesWords(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
+        guard let bundleID else { return false }
+        return canvasEditorBundleIDs.contains(bundleID) || kind(bundleID, bundleURL) == .settingsPane
+    }
+
+    private static func kind(_ bundleID: String, _ bundleURL: (String) -> URL?) -> Kind {
+        if let known = kinds[bundleID] { return known }
+        let bundle = bundleURL(bundleID)
+        let kind: Kind
+        if SettingsPane.contains(bundle: bundle) { kind = .settingsPane }
+        else {
+            let category = bundle.flatMap(Bundle.init(url:))?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
+            kind = isGameCategory(category) ? .game : .none
+        }
+        kinds[bundleID] = kind
+        return kind
+    }
+
+    private static func runningBundle(_ bundleID: String) -> URL? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
     }
 
     nonisolated static func isGameCategory(_ category: String?) -> Bool {

@@ -19,7 +19,7 @@ private final class FocusChecks: @unchecked Sendable {
     private var windowPresent = true
     private var remoteSheet = false
     var hostBundleID: String?
-    /// The field belongs to the app at `pid + 1`, and its keys go to `pid`.
+    /// Accessibility reports the field under the app at `pid + 1`, while its keys go to `pid`.
     var keysGoToPaneProcess = false
     var usesRemoteSheet: Bool {
         get { lock.lock(); defer { lock.unlock() }; return remoteSheet }
@@ -66,7 +66,6 @@ private final class FocusChecks: @unchecked Sendable {
             focus.sheet = AXUIElementCreateApplication(pid + 2)
             focus.keyboardTargets = [Int64(pid)]
         }
-        if keysGoToPaneProcess { focus.keyboardTargets = [Int64(pid)] }
         return focus
     }
     func caretBounds() -> CGRect {
@@ -131,6 +130,8 @@ private final class Harness {
     var emojiPickerQuery: String?
     var deliveredPhysical: [String] = []
     var outputEventCount = 0
+    /// System Settings pane fields take inserted text but not the Shift-Left that selects a word.
+    var ignoresSelectionKeys = false
     var inEventTap = false
     var nativeReplacements = 0
     var nativeHostDeletionResets = 0
@@ -254,6 +255,7 @@ private final class Harness {
         }
         if event.flags.contains(.maskCommand) { return }
         if code == 123, event.flags.contains(.maskShift) {
+            if ignoresSelectionKeys { return }
             inlineCompletionVisible = false
             selectedSuffix = min(selectedSuffix + 1, text.count)
             return
@@ -2050,50 +2052,51 @@ struct DirectInputQA {
     }
 
     /// PER-70: System Settings' "menu title" field belongs to the Keyboard pane's extension process.
+    /// It takes inserted text but ignores Shift-Left, so replacing a word by keys appends to it.
     @MainActor static func settingsPaneChecks() async throws {
-        let settings = "com.apple.systempreferences"
         let extensions = "/System/Library/ExtensionKit/Extensions"
-        let running: [(pid: pid_t, bundle: URL?)] = [
-            (501, URL(fileURLWithPath: "/System/Applications/System Settings.app")),
-            (502, URL(fileURLWithPath: "\(extensions)/KeyboardSettings.appex")),
-            (503, URL(fileURLWithPath: "\(extensions)/KeyboardSettingsIntents.appex")),
-            (504, URL(fileURLWithPath: "/Applications/Other.app/Contents/Extensions/KeyboardSettings.appex")),
-            (505, nil),
+        let pane = URL(fileURLWithPath: "\(extensions)/KeyboardSettings.appex")
+        let bundles = [
+            "com.apple.Keyboard-Settings.extension": pane,
+            "qa.settings.intents": URL(fileURLWithPath: "\(extensions)/KeyboardSettingsIntents.appex"),
+            "qa.other.extension": URL(fileURLWithPath: "/Applications/Other.app/Contents/Extensions/KeyboardSettings.appex"),
+            "com.apple.systempreferences": URL(fileURLWithPath: "/System/Applications/System Settings.app"),
         ]
         func point(_ bundle: URL) -> String? {
             bundle.lastPathComponent == "KeyboardSettingsIntents.appex" ? "com.apple.appintents-extension" : "com.apple.Settings.extension.ui"
         }
-        try require(DirectFocus.settingsPaneKeyboardTargets(host: settings, running: { running }, extensionPoint: point) == [502],
-                    "System Settings did not accept exactly its own pane extensions as keyboard targets")
-        try require(DirectFocus.settingsPaneKeyboardTargets(host: "com.apple.TextEdit", running: { running }, extensionPoint: point).isEmpty,
-                    "Another app accepted a System Settings pane as its keyboard target")
-        for native in [false, true] { for declared in [false, true] {
+        try require(SettingsPane.contains(bundle: pane, extensionPoint: point), "A System Settings pane extension was not recognised")
+        for (id, bundle) in bundles where bundle != pane {
+            try require(!SettingsPane.contains(bundle: bundle, extensionPoint: point), "\(id) was taken for a System Settings pane")
+        }
+        try require(!SettingsPane.contains(bundle: nil, extensionPoint: point), "A process without a bundle was taken for a System Settings pane")
+        // The installed pane, read from disk: its fields compose through the input client and delete words themselves.
+        let installed = "com.apple.Keyboard-Settings.extension"
+        try require(MarkedTextHost.contains(installed, bundleURL: { bundles[$0] }) &&
+                    MarkedTextHost.deletesWords(installed, bundleURL: { bundles[$0] }),
+                    "The Keyboard pane does not compose through its input client")
+        try require(!MarkedTextHost.contains("com.apple.systempreferences", bundleURL: { bundles[$0] }) &&
+                    !MarkedTextHost.deletesWords("com.riotgames.LeagueofLegends.GameClient", bundleURL: { bundles[$0] }),
+                    "System Settings' own fields left direct input, or a game lost its word deletion")
+        for native in [false, true] {
             let h = Harness(nativeMode: native)
             h.input.enableForQA()
-            h.focusChecks.hostBundleID = settings
-            h.focusChecks.keysGoToPaneProcess = declared
-            let pane = h.pid, host = h.pid + 1
-            let field = AXUIElementCreateApplication(pane)
-            var route = DirectFocus(pid: host, field: field, window: field, commands: .keyBindings)
-            route.hostBundleID = settings
-            guard declared else {
+            h.focusChecks.hostBundleID = "com.apple.systempreferences"
+            h.focusChecks.keysGoToPaneProcess = true
+            h.ignoresSelectionKeys = true
+            guard let route = try h.focusChecks.capture(h.pid) else { throw DirectFailure(detail: "QA focus has no text field") }
+            for letter in "rkskek" {
+                // Accessibility keeps reporting the field between keys.
                 h.input.updateRoute(route, known: true)
-                h.type("s")
-                try require(h.text == "s" && "\(h.input.keyState)" == "target-mismatch",
-                            "A field whose keys go to an undeclared process was composed")
-                continue
+                h.type(String(letter))
+                try require("\(h.input.keyState)" == "target-mismatch", "The event tap composed a key sent to a pane process")
             }
-            route.keyboardTargets = DirectFocus.settingsPaneKeyboardTargets(
-                host: settings, running: { [(pane, URL(fileURLWithPath: "\(extensions)/KeyboardSettings.appex"))] },
-                extensionPoint: point)
-            h.input.updateRoute(route, known: true)
-            h.type("s"); try await h.resolve("s"); h.flushWake()
-            h.type("o"); try await h.resolve("내"); h.flushWake()
-            try require(h.text == "내" && "\(h.input.keyState)" == "composing" && h.errors.isEmpty,
-                        "A System Settings pane field was left in English: keys=\(h.input.keyState)")
+            h.flushWake()
+            try require(h.text == "rkskek" && h.outputEventCount == 0 && h.errors.isEmpty,
+                        "The event tap edited a System Settings pane field: \(h.text)")
             h.input.reset()
-        } }
-        print("PASS System Settings pane fields: keys sent to the pane's extension process are composed, other processes are not accepted")
+        }
+        print("PASS System Settings pane fields: recognised by bundle, composed through the input client, never edited by the event tap")
     }
 
     @MainActor static func nativeBackspaceChecks() async throws {

@@ -104,31 +104,11 @@ struct DirectFocus {
             target.keyboardTargets = Set(NSRunningApplication.runningApplications(withBundleIdentifier: serviceID)
                 .filter { $0.bundleURL?.path == servicePath }.map { Int64($0.processIdentifier) })
         }
-        target.keyboardTargets.formUnion(settingsPaneKeyboardTargets(host: host))
         if let keyboardPID {
             guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil, blocked: .otherKeyboardOwner) }
             target.keyboardOwnerForFocus = keyboardPID
         }
         return .init(pid: pid, target: target)
-    }
-
-    /// System Settings draws each pane in its own extension process. AX reports the pane's fields
-    /// under System Settings, while their keys go to the extension.
-    static func settingsPaneKeyboardTargets(
-        host: String?,
-        running: () -> [(pid: pid_t, bundle: URL?)] = {
-            NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleURL) }
-        },
-        extensionPoint: (URL) -> String? = { bundle in
-            let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
-            return (info?["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String
-        }
-    ) -> Set<Int64> {
-        guard host == "com.apple.systempreferences" else { return [] }
-        return Set(running().filter { app in
-            guard let bundle = app.bundle, bundle.path.hasPrefix("/System/Library/ExtensionKit/Extensions/") else { return false }
-            return extensionPoint(bundle) == "com.apple.Settings.extension.ui"
-        }.map { Int64($0.pid) })
     }
 
     /// Slack's emoji and GIF pickers take Left and Right from their search field, so a word there
@@ -402,5 +382,19 @@ enum DirectInputSource {
         guard let source = sources.first else { throw DirectFailure(detail: "The requested keyboard source is unavailable.") }
         let status = TISSelectInputSource(source)
         guard status == noErr else { throw DirectFailure(detail: "Keyboard source selection failed (\(status)).") }
+    }
+}
+
+/// System Settings draws each pane in its own extension process. Accessibility reports a pane's
+/// field under System Settings, but its keys go to the extension, and the field ignores the
+/// Shift-Left keys that select a word before it is replaced. Such a field is composed through
+/// its input client instead, so the event tap must keep passing its keys.
+public enum SettingsPane {
+    public static func contains(bundle: URL?, extensionPoint: (URL) -> String? = { bundle in
+        let info = NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
+        return (info?["EXAppExtensionAttributes"] as? [String: Any])?["EXExtensionPointIdentifier"] as? String
+    }) -> Bool {
+        guard let bundle, bundle.path.hasPrefix("/System/Library/ExtensionKit/Extensions/") else { return false }
+        return extensionPoint(bundle) == "com.apple.Settings.extension.ui"
     }
 }
