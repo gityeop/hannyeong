@@ -38,6 +38,8 @@ struct DirectSession {
         let deleteCount: Int
         let text: String
         let deleteUTF16Count: Int
+        /// The text the edit removes.
+        var deleted = ""
         var isEmpty: Bool { deleteCount == 0 && text.isEmpty }
     }
     struct FeedbackTarget: Equatable {
@@ -323,7 +325,8 @@ struct DirectSession {
 
     static func difference(from old: String, to new: String) -> Edit {
         let shared = zip(old, new).prefix(while: { $0.0 == $0.1 }).count
+        let deleted = String(old.dropFirst(shared))
         return Edit(deleteCount: old.count - shared, text: String(new.dropFirst(shared)),
-                    deleteUTF16Count: String(old.dropFirst(shared)).utf16.count)
+                    deleteUTF16Count: deleted.utf16.count, deleted: deleted)
     }
 }

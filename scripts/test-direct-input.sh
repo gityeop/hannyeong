@@ -14,7 +14,7 @@ xcrun swiftc "${module_flags[@]}" -D DIRECT_INPUT_QA -enable-testing -emit-libra
 xcrun clang -fobjc-arc -Wno-protocol -c Tests/NativeSession/NativeTextView.m -o "$TASK_QA/NativeTextView.o"
 xcrun swiftc "${module_flags[@]}" -import-objc-header Tests/NativeSession/NativeTextView.h \
     -lHannyeongInputRuntime -lHannyeongCore -lhangul -framework AppKit -framework Carbon -framework InputMethodKit \
-    Sources/Hannyeong/{CorrectionStore,NativeNotionOutput}.swift Tests/NativeSession/CachedSelectionTextView.swift \
+    Sources/Hannyeong/{CorrectionStore,NativeNotionOutput,MarkedTextHost}.swift Tests/NativeSession/CachedSelectionTextView.swift \
     Tests/DirectInput/DirectInputQA.swift "$TASK_QA/NativeTextView.o" -o "$TASK_QA/DirectInputQA"
 if [[ $# == 0 ]]; then
     set -- "$HOME/Library/Input Methods/Hannyeong.app/Contents/Resources"

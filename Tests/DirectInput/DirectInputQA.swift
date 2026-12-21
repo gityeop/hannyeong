@@ -19,6 +19,8 @@ private final class FocusChecks: @unchecked Sendable {
     private var windowPresent = true
     private var remoteSheet = false
     var hostBundleID: String?
+    /// Accessibility reports the field under the app at `pid + 1`, while its keys go to `pid`.
+    var keysGoToPaneProcess = false
     var usesRemoteSheet: Bool {
         get { lock.lock(); defer { lock.unlock() }; return remoteSheet }
         set { lock.lock(); defer { lock.unlock() }; remoteSheet = newValue }
@@ -57,9 +59,10 @@ private final class FocusChecks: @unchecked Sendable {
         guard text else { return nil }
         if failed { throw DirectFocus.RouteError(detail: "QA AX communication failure") }
         let element = AXUIElementCreateApplication(pid)
-        var focus = DirectFocus(pid: usesRemoteSheet ? pid + 1 : pid, field: element,
+        var focus = DirectFocus(pid: usesRemoteSheet || keysGoToPaneProcess ? pid + 1 : pid, field: element,
                                 window: hasWindow ? element : nil, commands: .keyBindings)
         focus.hostBundleID = hostBundleID
+        if keysGoToPaneProcess, SettingsPane.editsInPlace { focus.settingsPaneTargets = [Int64(pid)] }
         if usesRemoteSheet {
             focus.sheet = AXUIElementCreateApplication(pid + 2)
             focus.keyboardTargets = [Int64(pid)]
@@ -128,6 +131,47 @@ private final class Harness {
     var emojiPickerQuery: String?
     var deliveredPhysical: [String] = []
     var outputEventCount = 0
+    /// System Settings pane fields take inserted text but not the Shift-Left that selects a word.
+    var ignoresSelectionKeys = false
+    /// How a pane field can fail to take a replacement.
+    var ignoresSynthesizedBackspace = false
+    var ignoresAccessibilitySelection = false
+    var insertionKeepsSelectedText = false
+    /// Output reaches the field only while the input method waits for it, or never.
+    enum OutputDelay { case none, untilRead, forever }
+    var outputDelay = OutputDelay.none
+    private var delayedOutput: [CGEvent] = []
+    func settleOutput() {
+        let events = delayedOutput
+        delayedOutput = []
+        for event in events { host(event) }
+    }
+    func deliver(_ event: CGEvent) {
+        if outputDelay == .none { host(event) } else { delayedOutput.append(event) }
+    }
+    private func utf16Range(_ range: NSRange) -> Range<String.Index>? {
+        let units = text.utf16
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= units.count else { return nil }
+        let start = units.index(units.startIndex, offsetBy: range.location)
+        return start..<units.index(start, offsetBy: range.length)
+    }
+    /// The field as accessibility shows it: the caret is at the end, before any selected suffix.
+    func selectPaneText(_ deleted: String, expectedCaret: Int?) -> Int? {
+        let field = SettingsPane.Field(selection: { [self] in
+            let selected = String(text.suffix(selectedSuffix)).utf16.count
+            return NSRange(location: text.utf16.count - selected, length: selected)
+        }, string: { [self] range in
+            utf16Range(range).map { String(text[$0]) }
+        }, select: { [self] range in
+            guard let span = utf16Range(range), span.upperBound == text.endIndex else { return false }
+            if !ignoresAccessibilitySelection { selectedSuffix = text[span].count }
+            return true
+        })
+        let caret = SettingsPane.select(deleted, expectedCaret: expectedCaret, in: field, wait: { [self] _ in
+            if outputDelay == .untilRead { settleOutput() }
+        })
+        return caret
+    }
     var inEventTap = false
     var nativeReplacements = 0
     var nativeHostDeletionResets = 0
@@ -154,7 +198,7 @@ private final class Harness {
         try focusChecks.capture(pid)
     }, validateFocus: { [self] _ in
         try focusChecks.validate()
-    }, post: { [self] event, _ in outputEventCount += 1; host(event) }, wake: { [self] in wakeCount += 1 },
+    }, post: { [self] event, _ in outputEventCount += 1; deliver(event) }, wake: { [self] in wakeCount += 1 },
     showFeedback: { [self] candidates, bounds in feedback = candidates; feedbackBounds = bounds; feedbackShowCount += 1 },
     caretBounds: { [self] _ in focusChecks.caretBounds() },
     hideFeedback: { [self] in feedback = [] },
@@ -172,6 +216,7 @@ private final class Harness {
         nativeSheetReplacements += 1
         mutations.append(text)
     } : nil,
+    selectPaneText: { [self] _, deleted, expectedCaret in selectPaneText(deleted, expectedCaret: expectedCaret) },
     replaceNativeText: nativeMode ? { [self] count, replacement in
         try require(!inEventTap, "Notion IPC ran while the event tap held the host queue")
         if let nativeOutput {
@@ -251,12 +296,15 @@ private final class Harness {
         }
         if event.flags.contains(.maskCommand) { return }
         if code == 123, event.flags.contains(.maskShift) {
+            if ignoresSelectionKeys { return }
             inlineCompletionVisible = false
             selectedSuffix = min(selectedSuffix + 1, text.count)
             return
         }
+        let synthesized = event.getIntegerValueField(.eventSourceUserData) == KeyboardOutput.outputMarker
+        if code == 51, synthesized, ignoresSynthesizedBackspace { return }
         if selectedSuffix > 0 {
-            text.removeLast(selectedSuffix)
+            if !insertionKeepsSelectedText || code == 51 { text.removeLast(selectedSuffix) }
             selectedSuffix = 0
             if code == 51 { return }
         }
@@ -439,6 +487,7 @@ struct DirectInputQA {
                 try diagnosticRouteChecks()
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
+                try await settingsPaneChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -1095,6 +1144,7 @@ struct DirectInputQA {
         try await eventTapRecoveryChecks()
         try await notionNativeDeliveryChecks()
         try await savePanelFocusChecks()
+        try await settingsPaneChecks()
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
         try menuFocusChecks()
@@ -1279,9 +1329,9 @@ struct DirectInputQA {
         _ = try session.append("dkssud")
         let old = session.snapshot
         let edit = session.accept(try .init(text: "안녕", raw: "dkssud"), for: old)!
-        try require(edit == .init(deleteCount: 6, text: "안녕", deleteUTF16Count: 6), "ASCII-to-Hangul edit did not own exactly six characters")
+        try require(edit == .init(deleteCount: 6, text: "안녕", deleteUTF16Count: 6, deleted: "dkssud"), "ASCII-to-Hangul edit did not own exactly six characters")
         let deletion = try session.backspace()
-        try require(session.displayed == "안녀" && deletion == .init(deleteCount: 1, text: "녀", deleteUTF16Count: 1), "Hangul Backspace used bytes or cells instead of characters")
+        try require(session.displayed == "안녀" && deletion == .init(deleteCount: 1, text: "녀", deleteUTF16Count: 1, deleted: "녕"), "Hangul Backspace used bytes or cells instead of characters")
         _ = try session.append("d")
         try require(session.displayed == "안녕", "Korean decision did not carry to the next physical key")
         session.beginBoundary(" ")
@@ -2042,6 +2092,119 @@ struct DirectInputQA {
             h.input.reset(); try await h.resolve("s")
         }
         print("PASS save filename/hosted sheet: missing AXWindow, AppKit keyboard transport, automatic conversion/right Command, native reversal without selection events, ordinary sheets unchanged, foreign PID and changed field/window/sheet rejection, AX errors propagate")
+    }
+
+    /// PER-70: System Settings' "menu title" field belongs to the Keyboard pane's extension process.
+    /// It takes inserted text but ignores Shift-Left, so replacing a word by keys alone appends to it.
+    @MainActor static func settingsPaneChecks() async throws {
+        defer { SettingsPane.restoreInPlaceEditingForQA() }
+        let extensions = "/System/Library/ExtensionKit/Extensions"
+        let pane = URL(fileURLWithPath: "\(extensions)/KeyboardSettings.appex")
+        let bundles = [
+            "com.apple.Keyboard-Settings.extension": pane,
+            "qa.settings.intents": URL(fileURLWithPath: "\(extensions)/KeyboardSettingsIntents.appex"),
+            "qa.other.extension": URL(fileURLWithPath: "/Applications/Other.app/Contents/Extensions/KeyboardSettings.appex"),
+            "com.apple.systempreferences": URL(fileURLWithPath: "/System/Applications/System Settings.app"),
+        ]
+        func point(_ bundle: URL) -> String? {
+            bundle.lastPathComponent == "KeyboardSettingsIntents.appex" ? "com.apple.appintents-extension" : "com.apple.Settings.extension.ui"
+        }
+        func isPane(_ bundle: URL?) -> Bool { SettingsPane.contains(bundle: bundle, extensionPoint: point) }
+        try require(isPane(pane) && !isPane(nil), "A System Settings pane extension was not recognised")
+        for (id, bundle) in bundles where bundle != pane {
+            try require(!isPane(bundle), "\(id) was taken for a System Settings pane")
+        }
+        let running: [(pid: pid_t, bundle: URL?)] = [(501, bundles["com.apple.systempreferences"]), (502, pane),
+                                                     (503, bundles["qa.settings.intents"]), (504, nil)]
+        try require(SettingsPane.keyboardTargets(host: "com.apple.systempreferences", running: { running }, isPane: isPane) == [502] &&
+                    SettingsPane.keyboardTargets(host: "com.apple.TextEdit", running: { running }, isPane: isPane).isEmpty,
+                    "The pane processes of System Settings were not exactly its keyboard targets")
+        let installed = "com.apple.Keyboard-Settings.extension"
+        try require(!MarkedTextHost.contains(installed, bundleURL: { bundles[$0] }) &&
+                    MarkedTextHost.deletesWords(installed, bundleURL: { bundles[$0] }),
+                    "A pane that still takes replacements left direct input")
+
+        enum Fault: CaseIterable { case none, late, selectionNotApplied, insertionAppends, outputLost }
+        for native in [false, true] { for fault in Fault.allCases {
+            SettingsPane.restoreInPlaceEditingForQA()
+            let h = Harness(nativeMode: native)
+            h.input.enableForQA()
+            h.focusChecks.hostBundleID = "com.apple.systempreferences"
+            h.focusChecks.keysGoToPaneProcess = true
+            // The field never honours the keys other hosts are edited with.
+            h.ignoresSelectionKeys = true
+            h.ignoresSynthesizedBackspace = true
+            switch fault {
+            case .none: break
+            case .late: h.outputDelay = .untilRead
+            case .selectionNotApplied: h.ignoresAccessibilitySelection = true
+            case .insertionAppends: h.insertionKeepsSelectedText = true
+            case .outputLost: h.outputDelay = .forever
+            }
+            guard let route = try h.focusChecks.capture(h.pid) else { throw DirectFailure(detail: "QA focus has no text field") }
+            try require(route.acceptsKeyboardTarget(Int64(h.pid)) && route.keyboardTargets.isEmpty,
+                        "A pane process was not this field's keyboard target, or was taken for a save panel")
+            h.input.updateRoute(route, known: true)
+            h.type("r"); try await h.resolve("r"); h.flushWake()
+            h.type("k"); try await h.resolve("가"); h.flushWake()
+            switch fault {
+            case .none, .late:
+                h.type("s"); try await h.resolve("간"); h.flushWake()
+                h.settleOutput()
+                try require(h.text == "간" && h.errors.isEmpty && SettingsPane.editsInPlace,
+                            "A pane field that takes replacements was left with \(h.text)")
+                h.rightTap()
+                h.settleOutput()
+                try require(h.text == "rks" && h.errors.isEmpty, "Right Command did not turn the pane word back: \(h.text)")
+                h.rightTap(time: 3_000_000_000)
+                h.settleOutput()
+                try require(h.text == "간" && SettingsPane.editsInPlace, "Right Command did not restore the pane word: \(h.text)")
+            case .selectionNotApplied, .outputLost:
+                // Nothing was replaced: the field keeps what it had and gets no more output.
+                try require(!SettingsPane.editsInPlace && h.text == (fault == .outputLost ? "" : "rk") && h.errors.isEmpty && h.input.enabled,
+                            "A selection that was not applied did not stop in-place editing: \(h.text)")
+            case .insertionAppends:
+                // The first replacement cannot be told from a good one until the next edit reads the caret.
+                try require(h.text == "rk가" && SettingsPane.editsInPlace, "The appended replacement differs: \(h.text)")
+                h.type("s")
+                try require(!SettingsPane.editsInPlace && h.text == "rk가s" && h.errors.isEmpty && h.input.enabled,
+                            "An appended replacement did not stop in-place editing: \(h.text)")
+            }
+            if !SettingsPane.editsInPlace {
+                let output = h.outputEventCount, text = h.text
+                try require(MarkedTextHost.contains(installed, bundleURL: { bundles[$0] }),
+                            "A pane that lost a replacement does not compose through its input client")
+                guard let fallback = try h.focusChecks.capture(h.pid) else { throw DirectFailure(detail: "QA focus has no text field") }
+                for letter in "ek" {
+                    // Accessibility keeps reporting the field between keys.
+                    h.input.updateRoute(fallback, known: true)
+                    h.type(String(letter))
+                    try require("\(h.input.keyState)" == "target-mismatch", "The event tap composed a pane key after giving the field up")
+                }
+                h.flushWake()
+                try require(h.outputEventCount == output && h.text == text + "ek" && h.errors.isEmpty,
+                            "The event tap edited a pane field after giving it up: \(h.text)")
+            }
+            h.input.reset()
+        } }
+
+        // The pane field's own Backspace removes the last character of a word.
+        SettingsPane.restoreInPlaceEditingForQA()
+        let h = Harness(nativeMode: true)
+        h.input.enableForQA()
+        h.focusChecks.hostBundleID = "com.apple.systempreferences"
+        h.focusChecks.keysGoToPaneProcess = true
+        h.ignoresSelectionKeys = true
+        h.ignoresSynthesizedBackspace = true
+        guard let route = try h.focusChecks.capture(h.pid) else { throw DirectFailure(detail: "QA focus has no text field") }
+        h.input.updateRoute(route, known: true)
+        h.type("r"); try await h.resolve("ㄱ"); h.flushWake()
+        let output = h.outputEventCount
+        h.key("", code: 51)
+        try require(h.text == "" && h.outputEventCount == output && SettingsPane.editsInPlace && h.errors.isEmpty,
+                    "Backspace in a pane field left \(h.text)")
+        h.input.reset()
+        print("PASS System Settings pane fields: accessibility selects, inserted text replaces; late output awaited; an unapplied selection or an appended replacement hands the field to its input client")
     }
 
     @MainActor static func nativeBackspaceChecks() async throws {

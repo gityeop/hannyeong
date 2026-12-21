@@ -17,6 +17,8 @@ struct DirectFocus {
     let commands: KeyboardOutput.Commands
     var sheet: AXUIElement?
     var keyboardTargets: Set<Int64> = []
+    /// The System Settings pane processes whose fields this route may edit.
+    var settingsPaneTargets: Set<Int64> = []
     var hostBundleID: String?
     var isMenuInput = false
     var usesOpenAIKeyboardRoute = false
@@ -104,6 +106,7 @@ struct DirectFocus {
             target.keyboardTargets = Set(NSRunningApplication.runningApplications(withBundleIdentifier: serviceID)
                 .filter { $0.bundleURL?.path == servicePath }.map { Int64($0.processIdentifier) })
         }
+        target.settingsPaneTargets = SettingsPane.keyboardTargets(host: host)
         if let keyboardPID {
             guard target.acceptsKeyboardTarget(Int64(keyboardPID)) else { return .init(pid: pid, target: nil, blocked: .otherKeyboardOwner) }
             target.keyboardOwnerForFocus = keyboardPID
@@ -275,7 +278,8 @@ struct DirectFocus {
     }
 
     func acceptsKeyboardTarget(_ targetPID: Int64) -> Bool {
-        (!usesOpenAIKeyboardRoute && targetPID <= 0) || targetPID == Int64(pid) || keyboardTargets.contains(targetPID)
+        (!usesOpenAIKeyboardRoute && targetPID <= 0) || targetPID == Int64(pid) || keyboardTargets.contains(targetPID) ||
+            settingsPaneTargets.contains(targetPID)
     }
 
     static func inputSheet(for field: AXUIElement,

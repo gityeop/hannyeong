@@ -11,7 +11,7 @@ final class InputController: IMKInputController, SelectionConverting {
     private var session: CompositionSession?
     private var directMode = false
     private var markedTextHost = false
-    private var canvasEditor = false
+    private var hostDeletesWords = false
     private var nativeOutput: NativeNotionOutput?
     private var isActiveController = false
     private var feedbackWindow: FeedbackPanel?
@@ -99,7 +99,7 @@ final class InputController: IMKInputController, SelectionConverting {
     private func synchronizeMode(for client: any IMKTextInput) {
         let hostBundleID = client.bundleIdentifier() ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         markedTextHost = MarkedTextHost.contains(hostBundleID)
-        canvasEditor = MarkedTextHost.isCanvasEditor(hostBundleID)
+        hostDeletesWords = MarkedTextHost.deletesWords(hostBundleID)
         NativeInputEngine.shared.activeController = self
         let direct = NativeInputEngine.shared.liveDetectionEnabled && !markedTextHost
         if direct != directMode {
@@ -151,13 +151,18 @@ final class InputController: IMKInputController, SelectionConverting {
             session = CompositionSession(client: client, hostBundleID: previewHostBundleID,
                                          liveDetectionOverride: false,
                                          committedTextEdits: !markedTextHost,
-                                         emulatesWordDeletion: markedTextHost && !canvasEditor,
+                                         emulatesWordDeletion: markedTextHost && !hostDeletesWords,
                                          onPreviewStart: { [weak self] in self?.prepareAlternatePreview() },
                                          onPreview: { [weak self] text in self?.showAlternatePreview(text) })
         }
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        // A System Settings pane field leaves direct input once a replacement there is not applied.
+        if directMode, isActiveController, let client = sender as? any IMKTextInput,
+           MarkedTextHost.contains(client.bundleIdentifier()) {
+            synchronizeMode(for: client)
+        }
         if directMode {
             if let event, event.type == .keyDown, var output = nativeOutput {
                 if output.usesClientRoute {

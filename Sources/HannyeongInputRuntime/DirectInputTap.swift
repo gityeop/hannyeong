@@ -28,6 +28,9 @@ final class DirectInputTap {
     private let sourceID: String
     private let managesInputSource: Bool
     private let replaceNativeSheet: ((String, String) throws -> Void)?
+    private let selectPaneText: (DirectFocus, String, Int?) -> Int?
+    /// Where the last edit in a System Settings pane field left the caret, until a key reaches the host.
+    private var paneCaret: Int?
     private let replaceNativeText: ((Int, String) throws -> Void)?
     private let resetNativeText: (NativeCaretReset) -> Void
     private let advanceNativeText: (Int) -> Void
@@ -105,6 +108,9 @@ final class DirectInputTap {
          previewChanged: @escaping (String, String) -> Void = { _, _ in },
          sourceID: String = DirectInputSource.direct, managesInputSource: Bool = true,
          replaceNativeSheet: ((String, String) throws -> Void)? = nil,
+         selectPaneText: @escaping (DirectFocus, String, Int?) -> Int? = {
+             SettingsPane.select($1, expectedCaret: $2, in: $0.paneField)
+         },
          replaceNativeText: ((Int, String) throws -> Void)? = nil,
          resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
          advanceNativeText: @escaping (Int) -> Void = { _ in },
@@ -135,6 +141,7 @@ final class DirectInputTap {
         self.sourceID = sourceID
         self.managesInputSource = managesInputSource
         self.replaceNativeSheet = replaceNativeSheet
+        self.selectPaneText = selectPaneText
         self.replaceNativeText = replaceNativeText
         self.resetNativeText = resetNativeText
         self.advanceNativeText = advanceNativeText
@@ -287,6 +294,7 @@ final class DirectInputTap {
         }
         focus = nil
         routingEvent = nil
+        paneCaret = nil
         passthroughWord = false
         passthroughPID = nil
         openAIKeyboardIsElsewhere = false
@@ -438,6 +446,14 @@ final class DirectInputTap {
     }
 
     private func stop(_ error: Error) {
+        if error is SettingsPane.EditFailure {
+            // The field is left as it is. Its keys now pass to the input client, which composes them.
+            SettingsPane.abandonInPlaceEditing()
+            reset()
+            updateRoute(nil, known: false)
+            refreshRoute(.routeChanged)
+            return
+        }
         do { try pause() }
         catch { failure(error) }
         failure(error)
@@ -533,6 +549,16 @@ final class DirectInputTap {
 
     func receive(_ proxy: CGEventTapProxy?, _ type: CGEventType, _ event: CGEvent,
                  nativeClient: Bool = false) -> Unmanaged<CGEvent>? {
+        let passed = route(proxy, type, event, nativeClient: nativeClient)
+        // A key the host handles itself can move the caret.
+        if passed != nil, type == .keyDown, event.getIntegerValueField(.eventSourceUserData) != KeyboardOutput.outputMarker {
+            paneCaret = nil
+        }
+        return passed
+    }
+
+    private func route(_ proxy: CGEventTapProxy?, _ type: CGEventType, _ event: CGEvent,
+                       nativeClient: Bool) -> Unmanaged<CGEvent>? {
         let began = DispatchTime.now().uptimeNanoseconds
         defer {
             let elapsed = (DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
@@ -824,6 +850,12 @@ final class DirectInputTap {
                 requestDecision()
                 return false
             }
+            if editsPaneField(event), edit.text.isEmpty, edit.deleteCount == 1 {
+                // The pane field's own Backspace removes the last character.
+                previewChanged(session.raw, session.displayed)
+                requestDecision()
+                return false
+            }
             try emit(edit, proxy)
             requestDecision()
             return true
@@ -892,9 +924,25 @@ final class DirectInputTap {
         }
         guard let textRoute else { throw DirectFailure(detail: "The output batch has no owned text field.") }
         guard let proxy else { throw DirectFailure(detail: "Keyboard output requires an event-tap proxy.") }
-        let events = try KeyboardOutput.events(for: edit, routingEvent: routingEvent, commands: textRoute.commands)
+        var output = edit, commands = textRoute.commands
+        if editsPaneField(routingEvent) {
+            if edit.deleteCount > 0 {
+                guard let caret = selectPaneText(textRoute, edit.deleted, paneCaret) else { throw SettingsPane.EditFailure() }
+                paneCaret = caret - edit.deleteUTF16Count + edit.text.utf16.count
+                // The inserted text replaces the selection. With no text, one Backspace removes it.
+                output = .init(deleteCount: edit.text.isEmpty ? 1 : 0, text: edit.text, deleteUTF16Count: 0)
+                commands = .backspaces
+            } else if let caret = paneCaret {
+                paneCaret = caret + edit.text.utf16.count
+            }
+        }
+        let events = try KeyboardOutput.events(for: output, routingEvent: routingEvent, commands: commands)
         for event in events { post(event, proxy) }
         previewChanged(session.raw, session.displayed)
+    }
+
+    private func editsPaneField(_ event: CGEvent) -> Bool {
+        textRoute?.settingsPaneTargets.contains(event.getIntegerValueField(.eventTargetUnixProcessID)) == true
     }
 
     private func applyNativeRepair() throws {
