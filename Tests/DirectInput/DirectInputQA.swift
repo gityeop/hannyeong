@@ -133,6 +133,8 @@ private final class Harness {
     var outputEventCount = 0
     /// System Settings pane fields take inserted text but not the Shift-Left that selects a word.
     var ignoresSelectionKeys = false
+    /// A web terminal passes Shift-Left to its shell as an escape sequence, and zsh types its last letter.
+    var shellTypesSelectionKeys = false
     /// How a pane field can fail to take a replacement.
     var ignoresSynthesizedBackspace = false
     var ignoresAccessibilitySelection = false
@@ -297,6 +299,7 @@ private final class Harness {
         if event.flags.contains(.maskCommand) { return }
         if code == 123, event.flags.contains(.maskShift) {
             if ignoresSelectionKeys { return }
+            if shellTypesSelectionKeys { text += "D"; return }
             inlineCompletionVisible = false
             selectedSuffix = min(selectedSuffix + 1, text.count)
             return
@@ -487,6 +490,7 @@ struct DirectInputQA {
                 try diagnosticRouteChecks()
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
+                try await webTerminalChecks()
                 try await settingsPaneChecks()
                 try await failedInspectionChecks()
                 try await typingRecordChecks()
@@ -1188,6 +1192,7 @@ struct DirectInputQA {
         try await settingsPaneChecks()
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
+        try await webTerminalChecks()
         try menuFocusChecks()
         try await webMenuChecks()
         do {
@@ -2613,6 +2618,56 @@ struct DirectInputQA {
         try require(DirectFocus.commands(role: kAXTextAreaRole, writable: false, host: "com.apple.Terminal") == .controlCharacters,
                     "A terminal lost its control characters")
         print("PASS Slack emoji search replaces a word while the picker owns the arrow keys; other fields keep their edit commands")
+    }
+
+    /// Codex's and Orca's terminals are xterm.js: a writable web textarea whose keys go to a shell.
+    @MainActor static func webTerminalChecks() async throws {
+        let textarea = AXUIElementCreateApplication(pid_t(23001))
+        func classes(_ list: [String]?) -> (AXUIElement, String) throws -> CFTypeRef? {
+            { _, name in name == "AXDOMClassList" ? list as CFArray? : nil }
+        }
+        try require(try DirectFocus.isWebTerminal(textarea, read: classes(["xterm-helper-textarea"])),
+                    "An xterm.js input was not recognised as a terminal")
+        for list: [String]? in [nil, [], ["ProseMirror", "ProseMirror-focused"], ["xterm"]] {
+            try require(try !DirectFocus.isWebTerminal(textarea, read: classes(list)),
+                        "A field with classes \(list ?? []) was taken for a terminal")
+        }
+        func typed(_ raw: String, _ readings: [String: String], host: String) async throws -> String {
+            let h = Harness(nativeMode: true)
+            h.focusChecks.hostBundleID = host
+            h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            let field = AXUIElementCreateApplication(h.pid)
+            let terminal = try DirectFocus.isWebTerminal(field, read: classes(["xterm-helper-textarea"]))
+            var route = DirectFocus(pid: h.pid, field: field, window: field,
+                                    commands: DirectFocus.commands(role: kAXTextAreaRole, writable: true, host: host,
+                                                                   webTerminal: terminal))
+            route.hostBundleID = host
+            h.input.updateRoute(route, known: true)
+            h.shellTypesSelectionKeys = true
+            for key in raw {
+                h.type(String(key))
+                try await h.answer(readings)
+            }
+            try require(h.errors.isEmpty, "\(host) terminal stopped typing: \(h.errors)")
+            return h.text
+        }
+        let korean = ["r": "ㄱ", "rh": "고", "rhd": "공", "rhdi": "고야", "rhdid": "고양", "rhdidd": "고양ㅇ", "rhdiddl": "고양이"]
+        for host in ["com.openai.codex", "com.stablyai.orca", "com.microsoft.VSCode"] {
+            let claude = try await typed("claude", [:], host: host)
+            try require(claude == "claude", "\(host) terminal typed \(claude) instead of claude")
+            let cat = try await typed("rhdiddl", korean, host: host)
+            try require(cat == "고양이", "\(host) terminal typed \(cat) instead of 고양이")
+            let mixed = try await typed("rhdiddl claude rhdiddl", korean, host: host)
+            try require(mixed == "고양이 claude 고양이", "\(host) terminal typed \(mixed) instead of 고양이 claude 고양이")
+        }
+        try require(DirectFocus.commands(role: kAXTextAreaRole, writable: false, host: "com.apple.Terminal") == .controlCharacters &&
+                    DirectFocus.commands(role: kAXTextAreaRole, writable: false, host: "com.googlecode.iterm2") == .controlCharacters,
+                    "A native terminal lost its control characters")
+        try require(DirectFocus.commands(role: kAXTextAreaRole, writable: true, host: "com.openai.codex") == .keyBindings &&
+                    DirectFocus.commands(role: kAXTextAreaRole, writable: true, host: "com.stablyai.orca") == .keyBindings,
+                    "A chat editor next to a terminal no longer selects the word before replacing it")
+        print("PASS Web terminal replaces a word with Backspace; chat editors and native terminals keep their edit commands")
     }
 
     static func menuFocusChecks() throws {
