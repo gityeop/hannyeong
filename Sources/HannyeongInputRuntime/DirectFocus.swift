@@ -94,7 +94,8 @@ struct DirectFocus {
         let owner = NSRunningApplication(processIdentifier: pid)
         let host = owner?.bundleIdentifier
         var target = DirectFocus(pid: pid, field: field, window: window,
-                                 commands: commands(role: roleName, writable: valueWritable.boolValue, host: host))
+                                 commands: commands(role: roleName, writable: valueWritable.boolValue, host: host,
+                                                    webTerminal: try isWebTerminal(field)))
         target.hostBundleID = host
         target.usesOpenAIKeyboardRoute = scopedPID != nil
         target.isMenuInput = try inputIsInMenu(field)
@@ -117,9 +118,19 @@ struct DirectFocus {
 
     /// Slack's emoji and GIF pickers take Left and Right from their search field, so a word there
     /// cannot be selected before it is replaced. Slack's message editor is a text area and can.
-    static func commands(role: String, writable: Bool, host: String?) -> KeyboardOutput.Commands {
+    /// A web terminal (xterm.js, as in Codex, Orca and VS Code) sends Shift-Left to its shell as an
+    /// escape sequence, which zsh types as "D" in front of every replacement. Backspace reaches the
+    /// shell as its own erase character.
+    static func commands(role: String, writable: Bool, host: String?, webTerminal: Bool = false) -> KeyboardOutput.Commands {
         guard writable else { return .controlCharacters }
+        if webTerminal { return .backspaces }
         return host == "com.tinyspeck.slackmacgap" && role == kAXTextFieldRole ? .backspaces : .keyBindings
+    }
+
+    /// xterm.js takes its keys in a hidden textarea with this class. Native fields have no class list.
+    static func isWebTerminal(_ field: AXUIElement,
+                              read: (AXUIElement, String) throws -> CFTypeRef? = readAttribute) throws -> Bool {
+        (try read(field, "AXDOMClassList") as? [String])?.contains("xterm-helper-textarea") == true
     }
 
     /// Cold key admission only needs the foreground OpenAI composer's writable text area.
