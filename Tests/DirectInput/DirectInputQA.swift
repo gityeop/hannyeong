@@ -492,6 +492,7 @@ struct DirectInputQA {
                 try await slackEmojiSearchChecks()
                 try await webTerminalChecks()
                 try await settingsPaneChecks()
+                try remoteScreenChecks()
                 try await failedInspectionChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
@@ -1190,6 +1191,7 @@ struct DirectInputQA {
         try await notionNativeDeliveryChecks()
         try await savePanelFocusChecks()
         try await settingsPaneChecks()
+        try remoteScreenChecks()
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
         try await webTerminalChecks()
@@ -2276,6 +2278,23 @@ struct DirectInputQA {
                     "Backspace in a pane field left \(h.text)")
         h.input.reset()
         print("PASS System Settings pane fields: accessibility selects, inserted text replaces; late output awaited; an unapplied selection or an appended replacement hands the field to its input client")
+    }
+
+    /// iPhone Mirroring shows the iPhone's text field as a video frame: accessibility reports no text
+    /// field there, so direct input finds no route and the keys would pass through as ABC.
+    @MainActor static func remoteScreenChecks() throws {
+        let mirroring = "com.apple.ScreenContinuity"
+        let app = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")
+        try require(MarkedTextHost.contains(mirroring, bundleURL: { _ in app }),
+                    "iPhone Mirroring does not compose through its input client")
+        // The iPhone deletes words itself, and what is typed on it is recorded only for a confirmed field.
+        try require(MarkedTextHost.deletesWords(mirroring, bundleURL: { _ in app }) && !MarkedTextHost.isCanvasEditor(mirroring),
+                    "iPhone Mirroring was taken for a game chat box or a canvas editor")
+        let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        try require(!MarkedTextHost.contains("com.apple.TextEdit", bundleURL: { _ in textEdit }) &&
+                    !MarkedTextHost.contains("com.apple.ScreenSharing", bundleURL: { _ in nil }),
+                    "Another app left direct input")
+        print("PASS iPhone Mirroring composes through its input client; other apps keep direct input")
     }
 
     @MainActor static func nativeBackspaceChecks() async throws {
