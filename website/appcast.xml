@@ -3,6 +3,21 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.35</title>
+            <pubDate>Tue, 22 Dec 2026 15:28:55 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>198</sparkle:version>
+            <sparkle:shortVersionString>0.4.35</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.35</h2>
+<ul>
+<li><strong>일부 앱의 터미널에서 타이핑한 글자가 깨지던 문제를 고쳤습니다.</strong></li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.35/Hannyeong-0.4.35-arm64.zip" length="53792921" type="application/octet-stream" sparkle:edSignature="eVCA089r2aq0Xl2/rpEFBJbmvYt5pV6IENKdbl2kOL7Jd0q0iYUHzbyzELIn5FrwDwuRTqZZxMtffwijVM6wAw=="/>
+        </item>
+        <item>
             <title>0.4.34</title>
             <pubDate>Mon, 21 Dec 2026 16:49:02 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
