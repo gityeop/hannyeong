@@ -3,6 +3,21 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.36</title>
+            <pubDate>Wed, 23 Dec 2026 12:05:37 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>199</sparkle:version>
+            <sparkle:shortVersionString>0.4.36</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.36</h2>
+<ul>
+<li><strong>iPhone 미러링에서 한녕이 작동하지 않던 문제를 고쳤습니다.</strong></li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.36/Hannyeong-0.4.36-arm64.zip" length="53793115" type="application/octet-stream" sparkle:edSignature="DVo8ziKZpO8sOp2d+1ql76uvcJaX2jWCCKpKU8VXsdxblEbOWZcwQhf5XJ2BdmcnKqHV0cthVwt+aqnZ2EhxBw=="/>
+        </item>
+        <item>
             <title>0.4.35</title>
             <pubDate>Tue, 22 Dec 2026 15:28:55 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
