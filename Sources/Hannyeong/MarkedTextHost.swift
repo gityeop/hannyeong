@@ -6,6 +6,8 @@ import HannyeongInputRuntime
 /// so direct input never finds a route there and passes the keys through as ABC.
 /// A System Settings pane field is edited in place by direct input until a replacement there is
 /// not applied (`SettingsPane.editsInPlace`); after that it composes here.
+/// iPhone Mirroring shows the iPhone's text field as a video frame (its focus is AXUnknown) and
+/// hands the Mac's input client to the iPhone only while a field is being edited there.
 /// These hosts compose through the IMK client instead, without committed-text edits.
 @MainActor
 enum MarkedTextHost {
@@ -15,12 +17,14 @@ enum MarkedTextHost {
         // The Creator Studio editions ("Pages Creator Studio.app") drop the iWork prefix.
         "com.apple.Keynote", "com.apple.Pages", "com.apple.Numbers",
     ]
+    private static let remoteScreenBundleIDs: Set<String> = ["com.apple.ScreenContinuity"]
     private enum Kind { case none, game, settingsPane }
     private static var kinds: [String: Kind] = [:]
 
     static func contains(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
         guard let bundleID else { return false }
-        if gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) { return true }
+        if gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) ||
+            remoteScreenBundleIDs.contains(bundleID) { return true }
         switch kind(bundleID, bundleURL) {
         case .none: return false
         case .game: return true
@@ -33,10 +37,12 @@ enum MarkedTextHost {
         bundleID.map(canvasEditorBundleIDs.contains) ?? false
     }
 
-    /// A System Settings pane field is an ordinary text field that deletes words itself.
+    /// A System Settings pane field is an ordinary text field that deletes words itself, and so is
+    /// a field on the iPhone.
     static func deletesWords(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
         guard let bundleID else { return false }
-        return canvasEditorBundleIDs.contains(bundleID) || kind(bundleID, bundleURL) == .settingsPane
+        return canvasEditorBundleIDs.contains(bundleID) || remoteScreenBundleIDs.contains(bundleID) ||
+            kind(bundleID, bundleURL) == .settingsPane
     }
 
     private static func kind(_ bundleID: String, _ bundleURL: (String) -> URL?) -> Kind {
