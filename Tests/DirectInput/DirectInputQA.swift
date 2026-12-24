@@ -809,6 +809,27 @@ struct DirectInputQA {
             h.key("\r", code: 36)
             try await Task.sleep(for: .milliseconds(20))
         }
+        // The field is read again, and by then the letters may have gone to another one.
+        for (name, press) in [("letters typed while the field was read again", false), ("letters switched while the field was read again", true)] {
+            try await run(name, expects: []) { h in
+                try await followed(h, "cmd", "")
+                h.input.beginRouteCheck()
+                h.type("fmf")
+                if press { h.rightTap(time: 9_000_000_000) }
+                let other = AXUIElementCreateApplication(h.pid + 77)
+                h.input.updateRoute(.init(pid: h.pid, field: other, window: other, commands: .keyBindings), known: true)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await run("the same field after it was read again", expects: ["|cmd|cmd"]) { h in
+            try await followed(h, "cmd", "")
+            h.input.beginRouteCheck()
+            h.type("fmf")
+            let field = AXUIElementCreateApplication(h.pid)
+            h.input.updateRoute(.init(pid: h.pid, field: field, window: field, commands: .keyBindings), known: true)
+            try await h.answer(parts)
+            h.key("\r", code: 36)
+        }
         try await run("pressed twice, back to the first text", expects: []) { h in
             try await word(h, "gid", "향")
             h.rightTap()
