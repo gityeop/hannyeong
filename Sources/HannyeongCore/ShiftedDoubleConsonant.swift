@@ -44,10 +44,15 @@ public enum ShiftedDoubleConsonant {
 }
 
 extension LocalDecisionClient {
+    /// Korean sentences are full of acronyms, so one says nothing about the words around it: high enough
+    /// to stand (`DirectBackfill.hold`), too low to rewrite its neighbours (`DirectBackfill.anchor`).
+    static let acronymConfidence = 0.9
+
     /// The reading of `raw` by candidate text. The lexicon and the model read the keys of
     /// `ShiftedDoubleConsonant`, and the result names the candidates of the keys as typed.
-    public func reading(raw: String, before: String, candidates: [Candidate],
-                        frequencies: WordFrequencies) async throws -> (text: String, probabilities: [String: Double]) {
+    /// `isComplete` tells `AcronymReading` that the word has ended.
+    public func reading(raw: String, before: String, candidates: [Candidate], frequencies: WordFrequencies,
+                        isComplete: Bool) async throws -> (text: String, probabilities: [String: Double]) {
         let keys = ShiftedDoubleConsonant.keys(for: raw, before: before)
         let read = keys == raw ? candidates : try CandidateBuilder.candidates(for: keys, includeSplits: true)
         guard read.count == candidates.count else {
@@ -60,6 +65,10 @@ extension LocalDecisionClient {
         }
         let decision = try await decide(raw: keys, before: before, candidates: read)
         let predicted = read.firstIndex { $0.text == decision.predicted }!
+        if let acronym = AcronymReading.candidate(raw: raw, predicted: candidates[predicted].text,
+                                                  candidates: candidates, isComplete: isComplete) {
+            return (acronym.text, [acronym.text: Self.acronymConfidence])
+        }
         return (candidates[predicted].text, Dictionary(uniqueKeysWithValues:
             zip(candidates, read).map { ($0.text, decision.probabilities[$1.id]!) }))
     }

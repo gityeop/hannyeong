@@ -10,7 +10,7 @@ public enum RegisteredEntityReading {
     }
 
     static let builtInNames = ["gpt", "tlc", "tla+", "chatgpt"]
-    private static let particlesAndConnectors: Set<String> = [
+    static let particlesAndConnectors: Set<String> = [
         "은", "는", "이", "가", "을", "를", "와", "과", "하고", "이랑", "랑",
         "에", "에도", "에서", "에서도", "에서는", "에서부터", "에게", "한테",
         "로", "으로", "로도", "으로도", "도", "만", "의", "부터", "까지", "보다", "처럼", "마다", "이나", "나",

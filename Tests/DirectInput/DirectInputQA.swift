@@ -540,6 +540,7 @@ struct DirectInputQA {
                 try await failedInspectionChecks()
                 try await firstWordChecks()
                 try await switchedWordChecks()
+                try await acronymDisplayChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -1453,6 +1454,73 @@ struct DirectInputQA {
             try require(h.passedWordChecks == 0, "A launcher's field was read for letters sent elsewhere")
         }
         print("PASS a word typed before its field is known is composed only when the field shows exactly its letters")
+    }
+
+    /// `ssd` turns English on its last key and Korean again when more letters follow, in every kind of field.
+    @MainActor static func acronymDisplayChecks() async throws {
+        let readings = ["s": "ㄴ", "ss": "ㄴㄴ", "ssd": "ssd", "ssdl": "ㄴㄴ이", "ssdlr": "ㄴㄴ익", "ssdlrj": "ㄴㄴ이거", "ssdd": "ㄴㄴㅇㅇ", "rk": "가"]
+        for route in ["direct", "native", "kakaoTalk", "webTerminal", "terminal", "pane"] {
+            func opened() throws -> Harness {
+                let h = Harness(nativeMode: route != "direct")
+                h.focusChecks.hostBundleID = route == "kakaoTalk" ? "com.kakao.KakaoTalkMac" : nil
+                h.input.enableForQA()
+                let field = AXUIElementCreateApplication(h.pid)
+                if route == "kakaoTalk" { h.input.setNativeClientOwner(.kakaoTalk) }
+                if route == "webTerminal" || route == "terminal" {
+                    h.shellTypesSelectionKeys = true
+                    h.input.updateRoute(nil, known: false)
+                    h.input.updateRoute(.init(pid: h.pid, field: field, window: field, commands: route == "terminal" ? .controlCharacters : .backspaces), known: true)
+                }
+                if route == "pane" {
+                    h.focusChecks.keysGoToPaneProcess = true
+                    h.ignoresSelectionKeys = true
+                    h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
+                }
+                h.text = "앞 글 "
+                return h
+            }
+            func expect(_ h: Harness, _ text: String, _ step: String) throws {
+                try require(h.text == "앞 글 " + text && h.errors.isEmpty && h.input.enabled, "\(route) \(step): \(h.text) instead of \(text); \(h.errors)")
+            }
+            let h = try opened()
+            for (key, text) in [("s", "ㄴ"), ("s", "ㄴㄴ"), ("d", "ssd"), ("l", "ㄴㄴ이"), ("r", "ㄴㄴ익"), ("j", "ㄴㄴ이거")] {
+                h.type(key); try await h.answer(readings); try expect(h, text, "after \(key)")
+            }
+            for text in ["ㄴㄴ익", "ㄴㄴ이", "ssd", "ㄴㄴ"] {
+                h.key("\u{08}", code: 51); try await h.answer(readings); try expect(h, text, "Backspace")
+            }
+            h.type("dd"); try await h.answer(readings); try expect(h, "ㄴㄴㅇㅇ", "two keys at once")
+            h.key(" ", code: 49); h.type("rk"); try await h.answer(readings); try expect(h, "ㄴㄴㅇㅇ 가", "the next word")
+            h.input.reset()
+
+            // Keys that come faster than the decisions.
+            let fast = try opened()
+            fast.type("ssd")
+            try await fast.answer(readings)
+            fast.type("lrj")
+            try await fast.answer(readings); try expect(fast, "ㄴㄴ이거", "fast keys")
+            fast.input.reset()
+
+            // However the word ends, the acronym stays.
+            for (key, code) in [("\r", 36), ("\t", 48)] as [(String, CGKeyCode)] {
+                let h = try opened()
+                h.type("ssd"); try await h.answer(readings)
+                h.key(key, code: code); try await h.answer(readings)
+                try require((code == 36 ? h.submitted.last ?? "" : h.text).hasPrefix("앞 글 ssd") && h.errors.isEmpty, "\(route) key \(code): \(h.submitted) \(h.text)")
+                h.input.reset()
+            }
+            for end in ["click", "another app"] {
+                let h = try opened()
+                h.type("ssd"); try await h.answer(readings)
+                if end == "click" {
+                    let click = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
+                    _ = h.input.receive(h.proxy, .leftMouseDown, click)
+                } else { h.input.updateRoute(nil, known: true) }
+                try await h.answer(readings); try expect(h, "ssd", end)
+                h.input.reset()
+            }
+        }
+        print("PASS an acronym that begins like chat shorthand is English from its last key and Korean again when letters follow, in every kind of field")
     }
 
     /// Letters that follow a word switched with right Command are read on their own; the switched part stays.

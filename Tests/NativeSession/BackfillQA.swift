@@ -94,6 +94,7 @@ private struct BackfillQA {
                 for line in try await run() { print(line) }
                 let scope = if CommandLine.arguments.contains("--recovery-only") { "recovery after failed edit" }
                             else if CommandLine.arguments.contains("--registered-entities-only") { "registered entities" }
+                            else if CommandLine.arguments.contains("--acronyms-only") { "acronyms" }
                             else { "committed-word backfill" }
                 print("PASS \(scope) native session")
                 exit(0)
@@ -154,6 +155,14 @@ private struct BackfillQA {
             try expect(cancelled, "새 해 home ", "cancelledRewriteDoesNotForwardQueuedKeys")
             return log
         }
+        for (keys, expected) in [("vpn ", "vpn "), ("SSD ", "SSD "), ("sdkfmf ", "sdk를 "), ("mp3fh ", "mp3로 "), ("dhsmf vpn.", "오늘 vpn."),
+                                 ("dd ", "ㅇㅇ "), ("rt ", "ㄳ "), ("ssdd ", "ㄴㄴㅇㅇ "), ("db ", "유 ")] {
+            let fixture = Fixture(prefix: "", store: store, local: local, defaults: defaults)
+            fixture.type(keys)
+            try await fixture.settle()
+            try expect(fixture, expected, "IMK acronym \(keys.debugDescription)")
+        }
+        if CommandLine.arguments.contains("--acronyms-only") { return log }
         let registeredEntityCases = [
             ("gptdms ", "gpt은 "), ("gptgkrh ", "gpt하고 "), ("gptrk ", "gpt가 "),
             ("tlcdhk ", "tlc와 "), ("chatgptrhk ", "chatgpt과 "), ("gptrlsmd ", "gpt기능 "),

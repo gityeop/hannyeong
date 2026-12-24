@@ -480,7 +480,7 @@ final class CompositionSession {
             raw = ""
             if !inlineComposition.isActive { render() }
             let selected = try preservePreview ? displayed :
-                ReturnDecision.resolve(decision(for: keys, before: context).request).text
+                ReturnDecision.resolve(decision(for: keys, before: context, separator: "").request).text
             try commitWords([selected], source: preservePreview ? .inlinePreview : .automaticOrMemory)
         }
     }
@@ -880,7 +880,8 @@ final class CompositionSession {
         }
         let local = try localClient ?? LocalModelService.client()
         return ({
-            let result = try await local.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies)
+            let result = try await local.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
+                                                 isComplete: separator != nil)
             return Decided(text: result.text, probabilities: result.probabilities)
         }, false)
     }
