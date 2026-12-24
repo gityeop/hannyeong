@@ -48,6 +48,12 @@ actor DirectRuntime {
             return .boundary(.init(text: text, replacement: nil, next: nil, basis: .init(source: "manual")))
         }
         if reloadCorrections { try reloadMemory() }
+        if let part = request.fixed.last {
+            let reading = try await readingAfter(part, of: request)
+            guard request.separator != nil else { return .live(reading) }
+            DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(reading.text), source: "manual")
+            return .boundary(.init(text: reading.text, replacement: nil, next: nil, basis: .init(source: "manual")))
+        }
         let candidates = try CandidateBuilder.candidates(for: request.raw, includeSplits: true)
         let current = try await reading(raw: request.raw, before: request.before, candidates: candidates,
                                         separator: request.separator, allowsEntity: true)
@@ -70,6 +76,30 @@ actor DirectRuntime {
             before: request.before, previous: request.recent, decided: current.reading, alternate: alternate, frequencies: frequencies)
         resolution.basis = basis
         return .boundary(resolution)
+    }
+
+    /// Reads the letters typed after the part of a word that right Command switched, with that part as context.
+    private func readingAfter(_ part: DirectSession.FixedPart, of request: DirectSession.Snapshot) async throws -> DirectSession.Projection {
+        let raw = request.raw, rest = String(raw.dropFirst(part.count))
+        func projection(_ start: Int?) throws -> DirectSession.Projection {
+            try .init(raw: raw, fixed: request.fixed, koreanStart: start)
+        }
+        let korean = try DirectSession.koreanStart(raw, fixed: request.fixed)
+        if korean < part.count { return try projection(korean) }
+        if part.text == raw.prefix(part.count), frequencies.english[raw.lowercased()] != nil {
+            // `what` after `wha`: the whole word says more than its last letters.
+            let candidates = try CandidateBuilder.candidates(for: raw, includeSplits: true)
+            let scores = try await client.reading(raw: raw, before: request.before, candidates: candidates,
+                                                  frequencies: frequencies).probabilities
+            let best = candidates.filter { ($0.splitIndex ?? 0) >= part.count }
+                .max { scores[$0.text, default: 0] < scores[$1.text, default: 0] }
+            guard let best, scores[best.text, default: 0] > scores[raw, default: 0] else { return try projection(nil) }
+            return try projection(best.splitIndex)
+        }
+        let candidates = try CandidateBuilder.candidates(for: rest, includeSplits: true)
+        let text = try await reading(raw: rest, before: String((request.before + part.text).suffix(120)), candidates: candidates,
+                                     separator: request.separator, allowsEntity: false).reading.text
+        return try projection(text == rest ? nil : part.count + (candidates.first { $0.text == text }?.splitIndex ?? 0))
     }
 
     private func reading(raw: String, before: String, candidates: [Candidate], separator: String?,
