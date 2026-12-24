@@ -1629,12 +1629,17 @@ struct DirectInputQA {
             }
         }
         // A switched word keeps its switched part, and the letters after it are still read as Korean.
+        // The switched part is learned once; letters that went to another field are not.
+        let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
         var switched: [(name: String, run: @MainActor () async throws -> Void)] = []
         for end in [Found.field, .otherField, .passwordField] {
             for letter in 0...3 {
                 for busyReads in [0, 1] {
                     switched.append(("a switched word, busy after \(letter) more letters, \(busyReads) route reads fail, then \(end)", {
                         let panel = try await Panel(native: true), h = panel.h
+                        h.input.recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, isSecure: { false }, passwordPrompt: { _ in false })
+                        var learned: [String] = []
+                        h.input.learnSwitch = { learned.append("\($0.raw)|\($0.text)") }
                         for key in "cmd" { h.type(String(key)); try await h.answer(korean) }
                         h.rightTap()
                         try require(h.text == "cmd", "The word was not switched: \(h.text)")
@@ -1650,12 +1655,14 @@ struct DirectInputQA {
                             // The local composition can be right before the last letter was decided.
                             for _ in 0..<60 { try await h.answer(korean); try await Task.sleep(for: .milliseconds(5)) }
                             h.key("\r", code: 36)
-                            try require(h.submitted == ["cmd를"], "submitted \(h.submitted)")
+                            for _ in 0..<40 where learned.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+                            try require(h.submitted == ["cmd를"] && learned == ["cmd|cmd"], "submitted \(h.submitted), learned \(learned)")
                         } else {
                             try await panel.waitForRead(reads + 1 + busyReads)
                             try await h.answer(korean)
                             try await Task.sleep(for: .milliseconds(40))
-                            try require(h.text.hasPrefix("cmd"), "The switched part was edited: \(h.text)")
+                            // All that was decided before the field changed may count, never the letters after it.
+                            try require(h.text.hasPrefix("cmd") && learned.allSatisfy { $0 == "cmd|cmd" }, "The switched part was edited: \(h.text), learned \(learned)")
                         }
                         try require(h.errors.isEmpty && h.input.enabled, "\(h.errors)")
                         panel.close()
