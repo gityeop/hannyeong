@@ -22,6 +22,8 @@ struct DirectSession {
     struct Projection: Equatable {
         let text: String
         let koreanStart: Int?
+        /// `DirectBackfill.Basis.learned`, for a word no boundary decision finishes.
+        var learned: Bool?
         init(text: String, raw: String) throws {
             guard let candidate = try CandidateBuilder.candidates(for: raw, includeSplits: true).first(where: { $0.text == text }) else {
                 throw DirectFailure(detail: "The existing model returned an invalid direct-input candidate.")
@@ -57,6 +59,7 @@ struct DirectSession {
     private(set) var revision = 0
     private var koreanStart: Int?
     private var manualCurrent = false
+    private var learnedCurrent: Bool?
     private(set) var currentWordID = UUID()
     /// Changes with every reset: words that share it are each other's context.
     private(set) var contextID = UUID()
@@ -86,6 +89,7 @@ struct DirectSession {
         var separator: String
         var manualText: String?
         var alternate: String?
+        let learned: Bool?
         var displayed: String { text + separator }
     }
     private struct LastWord {
@@ -161,9 +165,9 @@ struct DirectSession {
     }
 
     /// Words the host shows that no boundary decision will finish once the context is left.
-    var unfinishedWords: [(id: UUID, raw: String, text: String, separator: String, manual: Bool)] {
-        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil) } +
-            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent)])
+    var unfinishedWords: [(id: UUID, raw: String, text: String, separator: String, manual: Bool, learned: Bool?)] {
+        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil, $0.learned) } +
+            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent, learnedCurrent)])
     }
 
     /// The separator has already reached the host. Only analysis records wait, never keys.
@@ -171,7 +175,8 @@ struct DirectSession {
         precondition(!raw.isEmpty)
         revision += 1
         completed.append(CompletedWord(id: currentWordID, revision: revision, raw: raw, text: displayed, separator: separator,
-                                      manualText: manualCurrent ? displayed : nil, alternate: reverseCurrent?.text))
+                                      manualText: manualCurrent ? displayed : nil, alternate: reverseCurrent?.text, learned: learnedCurrent))
+        learnedCurrent = nil
         raw = ""
         displayed = ""
         koreanStart = nil
@@ -189,6 +194,7 @@ struct DirectSession {
             manualCurrent = false
         }
         reverseCurrent = nil
+        learnedCurrent = nil
         raw += letters
         revision += 1
         return try project()
@@ -197,6 +203,7 @@ struct DirectSession {
     mutating func backspace() throws -> Edit {
         guard !raw.isEmpty else { throw DirectFailure(detail: "Direct input has no owned word to delete.") }
         raw.removeLast()
+        learnedCurrent = nil
         reverseCurrent = nil
         revision += 1
         if raw.isEmpty { koreanStart = nil }
@@ -211,6 +218,7 @@ struct DirectSession {
             manualCurrent = false
         }
         reverseCurrent = nil
+        learnedCurrent = nil
         raw += letters
         displayed += letters
         revision += 1
@@ -219,6 +227,7 @@ struct DirectSession {
     mutating func accept(_ projection: Projection, for request: Snapshot) -> Edit? {
         guard request.separator == nil, snapshot == request else { return nil }
         koreanStart = projection.koreanStart
+        learnedCurrent = projection.learned
         return replace(with: projection.text)
     }
 
@@ -299,6 +308,7 @@ struct DirectSession {
         contextID = UUID()
         raw = ""
         displayed = ""
+        learnedCurrent = nil
         context = ""
         koreanStart = nil
         manualCurrent = false

@@ -496,6 +496,8 @@ struct DirectInputQA {
                 try await failedInspectionChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
+                try await learnedWordChecks()
+                try await learnedWordReleaseChecks()
                 try await nativeBackspaceChecks()
                 try await clientCommandDeleteChecks()
                 try await clientOwnedDeliveryChecks()
@@ -635,6 +637,142 @@ struct DirectInputQA {
                     "Recording stopped after a diagnostic build was updated to a release")
         print("PASS typing record setting: hidden in a release, shown in a diagnostic build, kept on across the update")
         print("PASS typing record: words, automatic switches, linked fixes and Backspace; off by default; secure input, password prompts and unconfirmed fields left out")
+    }
+
+    /// Which switches count as a fix. The model is not involved: `learnSwitch` hands over the word as it stayed.
+    @MainActor static func learnedWordChecks() async throws {
+        var secure = false, prompt = false
+        let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
+        func run(_ name: String, expects expected: [String], _ steps: (Harness) async throws -> Void) async throws {
+            let h = Harness()
+            h.focusChecks.hostBundleID = "com.example.Editor"
+            h.input.enableForQA()
+            h.input.recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults,
+                                                    isSecure: { secure }, passwordPrompt: { _ in prompt })
+            var learned: [String] = []
+            h.input.learnSwitch = { learned.append("\($0.before)|\($0.raw)|\($0.text)") }
+            try await steps(h)
+            for _ in 0..<20 where learned.count < max(1, expected.count) { try await Task.sleep(for: .milliseconds(5)) }
+            try require(learned == expected, "\(name): learned \(learned) instead of \(expected)")
+            secure = false; prompt = false
+        }
+        func word(_ h: Harness, _ keys: String, _ text: String) async throws {
+            h.type(keys)
+            try await h.answer([keys: text])
+            h.key(" ")
+            try await h.answer([keys: text])
+        }
+        try await run("a finished word, once the next one ends", expects: ["안녕 |gid|gid"]) { h in
+            try await word(h, "dkssud", "안녕")
+            try await word(h, "gid", "향")
+            h.rightTap()
+            try await word(h, "hello", "hello")
+        }
+        try await run("the other way, at Return", expects: ["|so|내"]) { h in
+            try await word(h, "so", "so")
+            h.rightTap()
+            h.key("\r", code: 36)
+        }
+        try await run("a word being typed", expects: ["|gid|gid"]) { h in
+            h.type("gid")
+            try await h.answer(["gid": "향"])
+            h.rightTap()
+            h.key(" ")
+            try await h.answer([:])
+            h.key("\r", code: 36)
+        }
+        try await run("letters that followed the switch belong to the word", expects: ["|gids|gids"]) { h in
+            h.type("gid")
+            try await h.answer(["gid": "향"])
+            h.rightTap()
+            h.type("s")
+            h.key(" ")
+            try await h.answer([:])
+            h.key("\r", code: 36)
+        }
+        try await run("pressed twice, back to the first text", expects: []) { h in
+            try await word(h, "gid", "향")
+            h.rightTap()
+            h.rightTap(time: 3_000_000_000)
+            try await word(h, "hello", "hello")
+        }
+        try await run("Escape", expects: []) { h in
+            h.type("gid")
+            try await h.answer(["gid": "향"])
+            h.key("", code: 53)
+        }
+        for (keys, text) in [("so", "so"), ("gid", "향")] {
+            try await run("Escape after switching \(text)", expects: []) { h in
+                h.type(keys)
+                try await h.answer([keys: text])
+                h.rightTap()
+                h.key("", code: 53)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await run("secure input only while the word was switched", expects: []) { h in
+            try await word(h, "gid", "향")
+            secure = true
+            h.rightTap()
+            secure = false
+            h.key("\r", code: 36)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for (name, prepare) in [("secure input", { secure = true }), ("a terminal password prompt", { prompt = true })] as [(String, () -> Void)] {
+            try await run(name, expects: []) { h in
+                try await word(h, "gid", "향")
+                prepare()
+                h.rightTap()
+                h.key("\r", code: 36)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await run("a field no decision confirmed", expects: []) { h in
+            h.type("gid")
+            h.rightTap()
+            h.key("\r", code: 36)
+        }
+        try await run("Hannyeong stopped at a sudo prompt", expects: []) { h in
+            try await word(h, "gid", "향")
+            h.rightTap()
+            h.input.recorder.setSudoPrompt(true)
+            h.key("\r", code: 36)
+        }
+        print("PASS learned words: finished, live and extended words; not a double press, Escape, secure input, password prompts or unconfirmed fields")
+    }
+
+    /// A release never opens the store, not even over a file a diagnostic build left behind.
+    @MainActor static func learnedWordReleaseChecks() async throws {
+        let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Resources/Hannyeong/Info.plist").standardizedFileURL
+        let release = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as! [String: Any]
+        var diagnostic = release
+        diagnostic[TrainingDataRecorder.diagnosticBuildKey] = true
+        func store(_ info: [String: Any]?, model: String = "qa-model") throws -> LearnedWordStore? {
+            try .installed(modelID: model, info: info, directory: fixture.directory, defaults: fixture.defaults)
+        }
+        try require(try store(release) == nil && store(nil) == nil, "A release can learn words")
+        guard let words = try store(diagnostic) else { throw DirectFailure(detail: "A diagnostic build cannot learn words") }
+        try require(words.isEnabled && !FileManager.default.fileExists(atPath: fixture.directory.path), "Opening the store wrote a file")
+        try words.record(raw: "gid", towardEnglish: true, gap: 5)
+        try words.record(raw: "gid", towardEnglish: true, gap: 5)
+        let file = fixture.directory.appendingPathComponent("learned-words.json")
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        try require(mode == 0o600 && (try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)) == ["learned-words.json"],
+                    "The learned words are readable by others, or a second file was left")
+        let saved = try Data(contentsOf: file)
+        try require(try store(release) == nil && Data(contentsOf: file) == saved, "A release opened or changed the learned words")
+        try require(try store(diagnostic)?.entries.first?.count == 2, "The learned words did not survive a restart")
+        fixture.defaults.set(false, forKey: LearnedWordStore.enabledKey)
+        try require(words.word("gid") == nil && words.entries.count == 1, "The off switch still applies a word, or forgot it")
+        fixture.defaults.set(true, forKey: LearnedWordStore.enabledKey)
+        try words.remove(words.entries)
+        try require(try store(diagnostic)?.entries.isEmpty == true, "A deleted word came back")
+        try Data("{".utf8).write(to: file)
+        do { _ = try store(diagnostic); throw DirectFailure(detail: "An unreadable file was treated as empty") }
+        catch is DecodingError {}
+        print("PASS learned words store: diagnostic build only, owner-only file, off switch, deletion; a release neither reads nor writes it")
     }
 
     static func typingRecordFileChecks() throws {

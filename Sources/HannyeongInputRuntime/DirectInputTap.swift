@@ -85,6 +85,9 @@ final class DirectInputTap {
     private let preferencesQueue = DispatchQueue(label: "com.yeop.HannyeongDirectPrototype.Preferences", qos: .utility)
     private(set) var enabled = false
     var recorder = TrainingDataRecorder.shared
+    /// Set only where words are learned: receives a word that stayed as right Command switched it.
+    var learnSwitch: ((DirectSession.FeedbackTarget) -> Void)?
+    private var switchedWord: SwitchedWord?
     var systemKeyboardPIDs: Set<Int64> = []
     var openAIKeyboardPID: pid_t?
     var clientOwnedPID: pid_t? {
@@ -277,6 +280,7 @@ final class DirectInputTap {
     /// Focus/navigation invalidates old corrections. Host commands are never retained.
     func reset(afterHostKey event: CGEvent? = nil, end: String = "context-left") {
         recordUnfinishedWords(end: end)
+        finishSwitchedWord(escaped: end == "escape")
         cancelRightCommand()
         closeFeedback()
         generation += 1
@@ -327,8 +331,33 @@ final class DirectInputTap {
             event.mode = TrainingDataRecorder.mode(of: word.text, raw: word.raw)
             event.source = word.manual || end == "escape" ? "manual" : "live"
             event.end = end
+            event.learned = word.learned
             recorder.record(event)
         }
+    }
+
+    private var fieldIsConfirmed: Bool { nativeClientRoute || (focus != nil && !routeChecking) }
+
+    private func rememberSwitchedWord(from first: DirectSession.FeedbackTarget) {
+        guard learnSwitch != nil, let target = session.feedbackTarget else { return }
+        if switchedWord?.target.wordID != target.wordID { finishSwitchedWord() }
+        guard recorder.allowed(hostApp) else { switchedWord = nil; return }
+        let recorder = self.recorder, host = textRoute?.pid
+        switchedWord = SwitchedWord(first: switchedWord?.first ?? first, target: target, fieldConfirmed: switchedWord?.fieldConfirmed == true || fieldIsConfirmed,
+            passwordPrompt: Task.detached(priority: .utility) { recorder.isPasswordPrompt(host: host) })
+    }
+
+    /// Nothing can switch the word again: another word ended, or the context was left.
+    private func finishSwitchedWord(escaped: Bool = false) {
+        guard var word = switchedWord else { return }
+        switchedWord = nil
+        if !session.raw.isEmpty, session.feedbackTarget?.wordID == word.target.wordID {
+            guard !escaped else { return }
+            word.target = session.feedbackTarget!
+            word.fieldConfirmed = word.fieldConfirmed || fieldIsConfirmed
+        }
+        guard word.isFix, word.fieldConfirmed, recorder.allowed(hostApp), let learnSwitch else { return }
+        Task { if await !word.passwordPrompt.value { learnSwitch(word.target) } }
     }
 
     /// A change the user made to a word: what it was, who chose that, and what it became.
@@ -1073,6 +1102,7 @@ final class DirectInputTap {
                 try emit(edit, proxy)
             }
             if let changed { recordChange(.languageToggle, of: changed, source: changedSource, selected: session.feedbackTarget?.text) }
+            if let changed { rememberSwitchedWord(from: changed) }
         }
         requestDecision()
     }
@@ -1217,6 +1247,15 @@ final class DirectInputTap {
         let wordID = session.finishingWordID
         guard let edit = try session.finish(result, for: request) else { return }
         try emit(edit, proxy)
+        if let word = switchedWord {
+            if word.target.wordID != wordID { finishSwitchedWord() }
+            else {
+                // Letters may have followed the switch, so the word is taken as it ended.
+                switchedWord!.target = .init(revision: 0, raw: request.raw, before: request.before, text: result.text,
+                                             separator: request.separator!, wordID: word.target.wordID)
+                switchedWord!.fieldConfirmed = word.fieldConfirmed || fieldIsConfirmed
+            }
+        }
         if recorder.isEnabled {
             var event = trainingEvent(.word, word: wordID)
             event.raw = request.raw
@@ -1227,6 +1266,7 @@ final class DirectInputTap {
             event.score = result.basis?.score
             event.englishScore = result.basis?.englishScore
             event.koreanScore = result.basis?.koreanScore
+            event.learned = result.basis?.learned
             recorder.record(event)
             if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
                 var rewrite = trainingEvent(.priorWordRewrite, word: wordID)

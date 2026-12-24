@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: model-qa.sh <LateShiftQA|AcronymQA> [resources]. Builds the DirectInputQA harness with one QA and runs it on the installed model.
+# Usage: model-qa.sh <LateShiftQA|AcronymQA|LearnedWordsQA> [resources]. Builds the DirectInputQA harness with one QA and runs it on the installed model.
 set -euo pipefail
 TASK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TASK_NAME="$1"

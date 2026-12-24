@@ -1,5 +1,6 @@
 import Foundation
 import HannyeongCore
+import HannyeongInputRuntime
 import os
 
 @MainActor
@@ -44,6 +45,15 @@ enum LocalModelService {
         _ = try client()
         return cachedPersonal!
     }
+
+    /// Words switched by hand, only in a diagnostic build. An unreadable file is left as it is and not used.
+    static let learnedWords: LearnedWordStore? = {
+        do { return try LearnedWordStore.installed(modelID: personalState().modelID) }
+        catch {
+            DiagnosticLog.shared.record("learned-words", ["state": "unreadable", "error": .error(error)])
+            return nil
+        }
+    }()
 
     private static func selectPersonalState(model: URL) throws -> PersonalStateSelection {
         let directory = FileManager.default.homeDirectoryForCurrentUser

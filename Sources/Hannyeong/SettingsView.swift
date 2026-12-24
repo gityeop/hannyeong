@@ -232,6 +232,7 @@ private struct InformationSettingsView: View {
             }
             UpdateSettingsView(updates: .shared)
             if TrainingDataRecorder.showsSetting() { TypingRecordSettingsCard() }
+            if LocalModelService.learnedWords != nil { LearnedWordsSettingsCard() }
             Spacer(minLength: 0)
         }
     }
@@ -265,6 +266,31 @@ private struct TypingRecordSettingsCard: View {
                     .controlSize(.small)
                     .focusable(false)
                     .accessibilityIdentifier("typing-record-enabled")
+            }
+        }
+    }
+}
+
+@MainActor
+private struct LearnedWordsSettingsCard: View {
+    @AppStorage(LearnedWordStore.enabledKey) private var enabled = true
+
+    var body: some View {
+        SettingsCard {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("한영 전환 기억").font(.system(size: 14, weight: .medium))
+                    Text("오른쪽 ⌘로 바꾼 단어를 기억해 다음부터 그쪽으로 기울입니다. 앞 글이 뚜렷하면 앞 글을 따릅니다. 기억한 단어는 ‘저장된 교정’에서 지울 수 있습니다.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("한영 전환 기억", isOn: $enabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .focusable(false)
+                    .accessibilityIdentifier("learned-words-enabled")
             }
         }
     }

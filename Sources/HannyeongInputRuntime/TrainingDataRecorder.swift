@@ -44,6 +44,9 @@ public struct TrainingEvent: Codable, Equatable, Sendable {
     public var score: Double?
     public var englishScore: Double?
     public var koreanScore: Double?
+    /// Present when a word switched earlier tilted the scores: whether that changed the model's reading.
+    /// `source` and the scores stay the model's.
+    public var learned: Bool?
     /// The mode of the word before, and whether this word changed it without the user's help.
     public var previousMode: Mode?
     public var autoSwitch: Bool?
@@ -207,7 +210,11 @@ public final class TrainingDataRecorder: @unchecked Sendable {
         }
     }
 
-    private func allowed(_ app: String?) -> Bool {
+    /// Off the main thread: a terminal's line mode is read.
+    func isPasswordPrompt(host: pid_t?) -> Bool { host.map { $0 > 0 && passwordPrompt($0) } ?? false }
+
+    /// Whether nothing asks for a password and the text is not typed into Hannyeong itself.
+    func allowed(_ app: String?) -> Bool {
         lock.lock(); let sudo = sudoPrompt; lock.unlock()
         // Practice inside Hannyeong's own settings is not the user's typing.
         return !sudo && !isSecure() && (app == nil || app != Bundle.main.bundleIdentifier)
