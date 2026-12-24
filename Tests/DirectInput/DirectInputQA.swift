@@ -174,6 +174,34 @@ private final class Harness {
         })
         return caret
     }
+    /// What the field shows to the check of a word that was passed before the field was known.
+    enum PassedWordField { case shown, selected, unreadable }
+    var passedWordField = PassedWordField.shown
+    /// The field shows a typed letter only after it has been read this many times.
+    var passedWordReadsUntilShown = 0
+    var passedWordChecks = 0
+    private nonisolated func onMain<T>(_ read: @MainActor () -> T) -> T {
+        DispatchQueue.main.sync { MainActor.assumeIsolated(read) }
+    }
+    nonisolated func checkPassedWord(_ letters: String) -> PassedWord.Check {
+        onMain { passedWordChecks += 1 }
+        return PassedWord.check(letters, in: .init(selection: { [self] in
+            onMain {
+                if passedWordField == .unreadable { return nil }
+                if passedWordReadsUntilShown > 0 { passedWordReadsUntilShown -= 1; return NSRange(location: 0, length: 0) }
+                return passedWordField == .selected ? NSRange(location: text.utf16.count, length: 3)
+                    : NSRange(location: text.utf16.count, length: 0)
+            }
+        }, string: { [self] range in onMain { utf16Range(range).map { String(text[$0]) } } }, select: { _ in false }))
+    }
+    /// Waits until every started check has been answered.
+    func settlePassedWord() async throws {
+        for _ in 0..<150 {
+            if !input.checksPassedWordForQA { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        throw DirectFailure(detail: "The check of the passed word did not finish")
+    }
     var inEventTap = false
     var nativeReplacements = 0
     var nativeHostDeletionResets = 0
@@ -219,6 +247,7 @@ private final class Harness {
         mutations.append(text)
     } : nil,
     selectPaneText: { [self] _, deleted, expectedCaret in selectPaneText(deleted, expectedCaret: expectedCaret) },
+    checkPassedWord: { [self] _, letters in checkPassedWord(letters) },
     replaceNativeText: nativeMode ? { [self] count, replacement in
         try require(!inEventTap, "Notion IPC ran while the event tap held the host queue")
         if let nativeOutput {
@@ -487,13 +516,14 @@ struct DirectInputQA {
     @MainActor static func main() async {
         do {
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
-                try diagnosticRouteChecks()
+                try await diagnosticRouteChecks()
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
                 try await webTerminalChecks()
                 try await settingsPaneChecks()
                 try remoteScreenChecks()
                 try await failedInspectionChecks()
+                try await firstWordChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -746,7 +776,7 @@ struct DirectInputQA {
     }
 
     /// Letters typed with and without a text field reach the diagnostic log as states, never as text.
-    @MainActor static func diagnosticRouteChecks() throws {
+    @MainActor static func diagnosticRouteChecks() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hannyeong-diagnostic-\(getpid())")
         defer { try? FileManager.default.removeItem(at: directory) }
         DiagnosticLog.shared.open(directory: directory)
@@ -755,6 +785,17 @@ struct DirectInputQA {
         h.type("dkssud")
         h.input.updateRoute(nil, known: true)
         h.type("gksrmf")
+        for shown in ["dkssud", "secret"] {
+            let first = Harness()
+            first.input.enableForQA()
+            first.input.updateRoute(nil, known: false)
+            first.type("dkssud")
+            first.text = shown
+            let field = AXUIElementCreateApplication(first.pid)
+            first.input.updateRoute(.init(pid: first.pid, field: field, window: field, commands: .keyBindings), known: true)
+            try await first.settlePassedWord()
+            first.input.reset()
+        }
         DiagnosticLog.shared.recordWord(korean: false, source: "model")
         DiagnosticLog.shared.record("model", ["state": "load-failed",
             "error": .error(LocalDecisionError(detail: "dkssud 안녕", code: "model-worker-error"))])
@@ -764,6 +805,8 @@ struct DirectInputQA {
                     "The diagnostic log missed a key route: \(log)")
         try require(log.contains("word language=english source=model") && log.contains("error=\"model-worker-error\""),
                     "The diagnostic log missed a decision or a model error: \(log)")
+        try require(log.contains("first-word state=composed") && log.contains("first-word state=left-as-typed reason=text-differs"),
+                    "The diagnostic log missed how a first word ended: \(log)")
         try require(!log.contains("dkssud") && !log.contains("gksrmf") && log.allSatisfy(\.isASCII),
                     "Typed text reached the diagnostic log: \(log)")
         print("PASS diagnostic log: key routes, decisions and model errors without typed text")
@@ -1128,6 +1171,254 @@ struct DirectInputQA {
         print("PASS a failed focus read is read again before the first key; an app that never answers is left alone")
     }
 
+    /// Letters typed into a field that has just opened reach it before the field is known.
+    @MainActor static func firstWordChecks() async throws {
+        let korean = ["sk": "나", "skan": "나무", "skanrk": "나무가", "rk": "가", "an": "무", "k": "ㅏ", "a": "ㅁ"]
+        let other = getpid() + 4321
+        func field(_ h: Harness, pid: pid_t? = nil, element: pid_t = 0, commands: KeyboardOutput.Commands = .keyBindings) -> DirectFocus {
+            let pid = pid ?? h.pid
+            let element = AXUIElementCreateApplication(pid + element)
+            return DirectFocus(pid: pid, field: element, window: element, commands: commands)
+        }
+        /// A harness whose last known field belongs to the app that was in front.
+        func opened(native: Bool = true) -> Harness {
+            let h = Harness(nativeMode: native)
+            h.input.enableForQA()
+            h.input.updateRoute(field(h, pid: other), known: true)
+            return h
+        }
+        func finish(_ h: Harness, _ readings: [String: String]? = nil) async throws {
+            try await h.settlePassedWord()
+            try await h.answer(readings ?? korean)
+        }
+        /// The passed letters stay as they are, and nothing is sent to the host.
+        func expectUntouched(_ h: Harness, _ text: String, _ message: String) async throws {
+            try await finish(h)
+            try require(h.text == text && h.outputEventCount == 0 && h.errors.isEmpty && h.input.enabled,
+                        "\(message): \(h.text) outputs=\(h.outputEventCount) errors=\(h.errors)")
+            h.input.reset()
+        }
+
+        // The word is composed whichever way the previous app left the route.
+        for native in [false, true] {
+            for before in ["other-field", "other-non-text", "unknown"] {
+                for (raw, expected) in [("skan", "나무"), ("sk", "나"), ("menu", "menu"), ("Slack", "Slack")] {
+                    for known in 1...raw.count {
+                        let h = opened(native: native)
+                        if before == "other-non-text" { h.input.nonTextPID = other; h.input.updateRoute(nil, known: true) }
+                        if before == "unknown" { h.input.updateRoute(nil, known: false) }
+                        h.type(String(raw.prefix(known)))
+                        try require(h.text == raw.prefix(known) && h.outputEventCount == 0, "A key was held or changed before its field was known")
+                        h.input.updateRoute(field(h), known: true)
+                        for letter in raw.dropFirst(known) {
+                            h.type(String(letter))
+                            try await finish(h)
+                        }
+                        try await finish(h)
+                        try require(h.text == expected && h.errors.isEmpty,
+                                    "The first word of an opened field (\(before), known after \(known)) was \(h.text) instead of \(expected)")
+                        // The next words are decided as usual.
+                        h.key(" ", code: 49)
+                        h.type("rk")
+                        try await finish(h)
+                        try require(h.text == expected + " 가" && h.errors.isEmpty, "Typing did not go on after the first word: \(h.text)")
+                        h.input.reset()
+                    }
+                }
+            }
+        }
+        do { // Keys typed while the field is read are neither held nor lost.
+            let h = opened()
+            h.type("sk")
+            h.input.updateRoute(field(h), known: true)
+            h.type("anrk")
+            try require(h.text == "skanrk" && h.outputEventCount == 0, "Reading the field held a key")
+            try await finish(h)
+            try require(h.text == "나무가" && h.errors.isEmpty, "Letters typed while the field was read were lost: \(h.text)")
+            h.input.reset()
+        }
+        do { // The host shows the letters late.
+            let h = opened()
+            h.passedWordReadsUntilShown = 3
+            h.type("skan")
+            h.input.updateRoute(field(h), known: true)
+            try await finish(h)
+            try require(h.text == "나무", "A field that shows its text late kept the English letters: \(h.text)")
+            h.input.reset()
+        }
+        do { // Only the passed letters are replaced: the same letters before them are not.
+            for existing in ["sk ", "나무 ", "1. "] {
+                let h = opened()
+                h.text = existing
+                h.type("sk")
+                h.input.updateRoute(field(h), known: true)
+                try await finish(h)
+                try require(h.text == existing + "나" && h.errors.isEmpty, "Text already in the field changed: \(h.text)")
+                h.input.reset()
+            }
+        }
+
+        // The field does not show exactly the passed letters before its caret.
+        for (existing, message) in [("나무", "A word that began before the passed letters was split"),
+                                    ("s", "A word in the field that ends in the passed letters was split")] {
+            let h = opened()
+            h.text = existing
+            h.type("k")
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, existing + "k", message)
+        }
+        for shown in ["", "제목", "skate", "나", "SK"] { // Lost, sent elsewhere, completed or changed by the app.
+            let h = opened()
+            h.type("sk")
+            h.text = shown
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, shown, "A field that does not hold the passed letters was edited")
+        }
+        for state in [Harness.PassedWordField.selected, .unreadable] {
+            let h = opened()
+            h.passedWordField = state
+            h.type("sk")
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, "sk", "A field with a selection, or that cannot be read, was edited")
+        }
+
+        // The app, window or field changes before the check.
+        do {
+            let h = opened()
+            h.type("sk")
+            h.input.updateRoute(field(h), known: true)
+            h.input.updateRoute(field(h, element: 1), known: true) // Another field of the same app, holding the same letters.
+            try await expectUntouched(h, "sk", "The passed letters were taken over in another field")
+        }
+        do {
+            let h = opened()
+            h.type("sk")
+            h.input.updateRoute(field(h, pid: other + 1), known: true)
+            try await expectUntouched(h, "sk", "The passed letters were taken over in another app")
+        }
+        do { // The old app's field is reported once more before the new one.
+            let h = opened()
+            h.type("s")
+            h.input.updateRoute(field(h, pid: other), known: true)
+            h.type("k")
+            h.input.updateRoute(field(h), known: true)
+            try await finish(h)
+            try require(h.text == "나" && h.errors.isEmpty, "A late report of the old field split the word: \(h.text)")
+            h.input.reset()
+        }
+        do { // Letters typed on into another app are not joined.
+            let h = opened()
+            h.type("s")
+            h.key("k", targetPID: other + 1)
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, "sk", "Letters sent to two apps were joined")
+        }
+        do { // The focus moves while the decision is made.
+            let h = opened()
+            h.type("sk")
+            h.input.updateRoute(field(h), known: true)
+            h.focusValid = false
+            try await expectUntouched(h, "sk", "A word was replaced after the focus moved")
+        }
+        for blocked in [true, false] { // A menu, a password field or a list had the keyboard.
+            let h = opened()
+            if blocked { h.input.nonTextPID = h.pid; h.input.updateRoute(nil, known: true) }
+            h.type("sk")
+            if !blocked { h.input.updateRoute(nil, known: true) }
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, "sk", "Letters typed where no text is taken were replaced")
+        }
+
+        // Another key ends the word before its field is known.
+        for (text, code, flags) in [("\u{08}", 51, []), ("\r", 36, []), ("\u{1b}", 53, []), ("\t", 48, []), ("\u{F702}", 123, []),
+                                    (" ", 49, []), ("a", 0, .maskCommand), ("a", 0, .maskControl)] as [(String, CGKeyCode, CGEventFlags)] {
+            let h = opened()
+            h.type("sk")
+            h.key(text, code: code, flags: flags)
+            h.text = "sk"
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, "sk", "A word that key \(code) ended was taken over")
+        }
+        do {
+            let h = opened()
+            h.type("sk")
+            let click = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
+            _ = h.input.receive(h.proxy, .leftMouseDown, click)
+            h.input.updateRoute(field(h), known: true)
+            try await expectUntouched(h, "sk", "A word was taken over after a click")
+        }
+        do { // The word after a space is its own first word.
+            let h = opened()
+            h.type("sk")
+            h.key(" ", code: 49)
+            h.type("rk")
+            h.input.updateRoute(field(h), known: true)
+            try await finish(h)
+            try require(h.text == "sk 가" && h.errors.isEmpty, "The word typed after a space was \(h.text)")
+            h.input.reset()
+        }
+
+        // Fields whose text is not what the keys edit are never read.
+        for commands in [KeyboardOutput.Commands.backspaces, .controlCharacters] {
+            let h = opened()
+            h.type("sk")
+            h.input.updateRoute(field(h, commands: commands), known: true)
+            try await expectUntouched(h, "sk", "A terminal's line was edited")
+            try require(h.passedWordChecks == 0, "A terminal's text was read")
+        }
+        do {
+            let h = opened()
+            h.focusChecks.hostBundleID = "notion.id"
+            h.type("sk")
+            var route = field(h)
+            route.hostBundleID = "notion.id"
+            h.input.updateRoute(route, known: true)
+            try await finish(h)
+            try require(h.text == "sk" && h.nativeReplacements == 0 && h.passedWordChecks == 0, "Notion's text was replaced without its input client")
+            h.input.reset()
+        }
+        do { // A System Settings pane replaces through its accessibility selection.
+            let h = opened()
+            h.focusChecks.keysGoToPaneProcess = true
+            h.ignoresSelectionKeys = true
+            h.type("sk")
+            h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
+            try await finish(h)
+            try require(h.text == "나" && h.errors.isEmpty && SettingsPane.editsInPlace, "The first word of a pane field was \(h.text)")
+            h.input.reset()
+        }
+        do { // The launcher opens over the OpenAI app, whose field keeps the route until the launcher's is known.
+            let h = Harness(nativeMode: true)
+            try h.focusOpenAI()
+            h.key("s", targetPID: other)
+            h.key("k", targetPID: other)
+            h.input.updateRoute(field(h, pid: other), known: true)
+            try await h.settlePassedWord()
+            try require("\(h.input.keyState)" == "target-mismatch" && h.passedWordChecks == 1, "The launcher's first word was not checked over the OpenAI app")
+            h.input.reset()
+        }
+        // Which process the route worker found without a text field.
+        for (blocked, expected) in [(.notTextField(role: kAXListRole), 7), (.passwordField, 7), (.otherKeyboardOwner, nil)] as [(DirectFocus.Blocked, pid_t?)] {
+            var known = false
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: {}) { _, confirmed, _ in known = known || confirmed }
+            defer { monitor.stop() }
+            monitor.startForQA { .init(pid: 7, target: nil, blocked: blocked) }
+            for _ in 0..<100 where !known { try await Task.sleep(for: .milliseconds(2)) }
+            try require(known && monitor.nonTextPID == expected, "The process without a text field was \(String(describing: monitor.nonTextPID))")
+        }
+        do { // Over the OpenAI app, letters sent to two launchers are not joined either.
+            let h = Harness(nativeMode: true)
+            try h.focusOpenAI()
+            h.key("s", targetPID: other + 1)
+            h.key("k", targetPID: other)
+            h.text = "sk"
+            h.input.updateRoute(field(h, pid: other + 1), known: true)
+            try await expectUntouched(h, "sk", "Letters sent to two launchers were joined")
+            try require(h.passedWordChecks == 0, "A launcher's field was read for letters sent elsewhere")
+        }
+        print("PASS a word typed before its field is known is composed only when the field shows exactly its letters")
+    }
+
     @MainActor private static func routeChecksDuringTyping() async throws {
         for focusChanged in [false, true] {
             let h = Harness(nativeMode: true)
@@ -1184,6 +1475,7 @@ struct DirectInputQA {
     @MainActor static func run() async throws {
         try await routeChecksDuringTyping()
         try await failedInspectionChecks()
+        try await firstWordChecks()
         try await nativeBackspaceChecks()
         try await clientCommandDeleteChecks()
         try await clientOwnedDeliveryChecks()
