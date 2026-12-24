@@ -39,13 +39,6 @@ public enum AcronymReading {
         xsl xsrf xss yaml yml ytd zfs zip zsh
         """.split(separator: " ").map(String.init))
 
-    /// Chat shorthand people type as bare jamo. An acronym that begins with it (`ssd`: ㄴㄴ, then ㅇ)
-    /// waits for the end of the word, so ㄴㄴ이거 does not turn into English on the way.
-    static let chatShorthand: Set<String> = [
-        "ㅇㅇ", "ㄱㄱ", "ㅋㅋ", "ㅎㅎ", "ㅠㅠ", "ㅜㅜ", "ㅡㅡ", "ㄴㄴ", "ㄷㄷ", "ㄹㄹ", "ㅂㅂ", "ㅅㅅ", "ㅈㅈ", "ㅊㅊ",
-        "ㄹㅇ", "ㅇㅋ", "ㅈㅅ", "ㄳ", "ㅅㄱ", "ㅊㅋ", "ㅎㅇ", "ㅇㅈ", "ㄱㅊ", "ㄱㄷ", "ㅇㄷ", "ㅈㄴ", "ㅄ", "ㅅㅍ", "ㄹㅈ", "ㅅㅇ",
-    ]
-
     /// Endings beyond the particles that follow a registered name.
     private static let endings = RegisteredEntityReading.particlesAndConnectors.union([
         "입니다", "인데", "이라", "라", "이라고", "라고", "이라는", "라는", "이란", "란", "이야", "야", "이면", "면", "이요", "요", "용",
@@ -63,10 +56,8 @@ public enum AcronymReading {
               let korean = candidates.first(where: { $0.splitIndex == nil && $0.text != raw })?.text,
               korean.contains(where: isJamo) else { return nil }
         let keys = raw.lowercased()
-        if acronyms.contains(keys) {
-            guard isComplete || !startsWithChatShorthand(korean) else { return nil }
-            return candidates.first { $0.text == raw }
-        }
+        // Also on the way to something else: ㄴㄴ이거 passes `ssd` and is Korean again with the next key.
+        if acronyms.contains(keys) { return candidates.first { $0.text == raw } }
         // Consonants alone are chat shorthand such as ㄴㄴㅇㅇ, not an acronym with an ending.
         guard raw.count > 2, !korean.allSatisfy(isJamo) else { return nil }
         for split in (2..<raw.count).reversed() where acronyms.contains(String(keys.prefix(split))) {
@@ -82,13 +73,8 @@ public enum AcronymReading {
     /// How many keys the acronym that begins `raw` has, or 0.
     public static func length(in raw: String, candidates: [Candidate]) -> Int {
         guard let korean = candidates.first(where: { $0.splitIndex == nil && $0.text != raw })?.text,
-              let acronym = candidate(raw: raw, predicted: korean, candidates: candidates, isComplete: true)
-                ?? candidate(raw: raw, predicted: korean, candidates: candidates, isComplete: false) else { return 0 }
+              let acronym = candidate(raw: raw, predicted: korean, candidates: candidates, isComplete: false) else { return 0 }
         return acronym.splitIndex ?? raw.count
-    }
-
-    private static func startsWithChatShorthand(_ korean: String) -> Bool {
-        chatShorthand.contains { korean.hasPrefix($0) }
     }
 
     private static func isJamo(_ character: Character) -> Bool {
