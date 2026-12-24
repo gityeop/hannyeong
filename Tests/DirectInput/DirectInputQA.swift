@@ -196,7 +196,7 @@ private final class Harness {
     }
     /// Waits until every started check has been answered.
     func settlePassedWord() async throws {
-        for _ in 0..<150 {
+        for _ in 0..<400 {
             if !input.checksPassedWordForQA { return }
             try await Task.sleep(for: .milliseconds(2))
         }
@@ -538,6 +538,7 @@ struct DirectInputQA {
                 try await settingsPaneChecks()
                 try remoteScreenChecks()
                 try await failedInspectionChecks()
+                try await busyFieldChecks()
                 try await firstWordChecks()
                 try await switchedWordChecks()
                 try await typingRecordChecks()
@@ -1207,6 +1208,185 @@ struct DirectInputQA {
         print("PASS a failed focus read is read again before the first key; an app that never answers is left alone")
     }
 
+    /// An app that is busy after each key can fail to answer accessibility in the middle of a word,
+    /// also while its panel's input client activates late. The field stays the same, so the word must too.
+    @MainActor static func busyFieldChecks() async throws {
+        let korean = ["d": "ㅇ", "dk": "아", "dks": "안", "dkss": "안ㄴ", "dkssu": "안녀", "dkssud": "안녕"]
+        let words = [(raw: "calendar", expected: "calendar", first: "ㅊ", passed: "ㅊalendar"),
+                     (raw: "dkssud", expected: "안녕", first: "ㅇ", passed: "ㅇkssud")]
+        /// What the route monitor reads after the first letters. `field` is the field being typed in.
+        enum Found { case field, otherField, passwordField, menu }
+        final class Route: @unchecked Sendable {
+            private let lock = NSLock()
+            private var found = Found.field, failures = 0, readCount = 0
+            var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
+            func next(_ value: Found = .field, failures count: Int = 0) { lock.lock(); found = value; failures = count; lock.unlock() }
+            func read(_ pid: pid_t) throws -> DirectFocus.Probe {
+                lock.lock(); defer { lock.unlock() }
+                readCount += 1
+                if failures > 0 { failures -= 1; throw DirectFocus.RouteError(detail: "QA busy app") }
+                guard found != .passwordField else { return .init(pid: pid, target: nil, blocked: .passwordField) }
+                let element = AXUIElementCreateApplication(found == .otherField ? pid + 77 : pid)
+                return .init(pid: pid, target: DirectFocus(pid: pid, field: element, window: element, commands: .keyBindings))
+            }
+        }
+        @MainActor final class Panel {
+            let h: Harness
+            var monitor: InputRouteMonitor!
+            let route = Route()
+            init(native: Bool) async throws {
+                let h = Harness(nativeMode: native)
+                self.h = h
+                h.input.enableForQA()
+                h.input.configure(live: true, fixedEnglish: false, backfill: true)
+                let pid = h.pid
+                monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                    h.input.updateRoute(target, known: known)
+                }
+                monitor.startForQA { [route] in try route.read(pid) }
+                h.routeMonitor = monitor
+                try await waitForRead(1)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            func waitForRead(_ count: Int) async throws {
+                for _ in 0..<1500 where route.reads < count { try await Task.sleep(for: .milliseconds(2)) }
+                try require(route.reads >= count, "The input route was not read again")
+            }
+            /// The read that a decision makes of the field fails.
+            func failDecision(after letter: String, recovers: Bool = true) async throws {
+                h.focusChecks.failsAX = true
+                let captures = h.focusChecks.captureCount
+                h.type(letter)
+                try await waitForDecisionRead(captures + 1)
+                if recovers { h.focusChecks.failsAX = false }
+            }
+            func waitForDecisionRead(_ count: Int) async throws {
+                for _ in 0..<1000 where h.focusChecks.captureCount < count { try await Task.sleep(for: .milliseconds(1)) }
+                try require(h.focusChecks.captureCount >= count, "The decision did not read the field")
+                try await Task.sleep(for: .milliseconds(3))
+            }
+            func close() { monitor.stop(); h.routeMonitor = nil; h.input.reset() }
+        }
+        /// Answers decisions until the field shows the word.
+        @MainActor func finish(_ panel: Panel, _ expected: String) async throws {
+            let h = panel.h
+            for _ in 0..<300 where h.text != expected {
+                try await h.answer(korean)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try require(h.text == expected && h.errors.isEmpty && h.input.enabled, "\(h.text) instead of \(expected) \(h.errors)")
+            panel.close()
+        }
+
+        var cases: [(name: String, run: @MainActor () async throws -> Void)] = []
+        for native in [false, true] {
+            for word in words {
+                let letters = word.raw.map(String.init)
+                for letter in 1...letters.count {
+                    for busyReads in [0, 1] {
+                        cases.append(("decision read fails after letter \(letter), then \(busyReads) route reads", {
+                            let panel = try await Panel(native: native), h = panel.h
+                            for letter in letters.prefix(letter - 1) { h.type(letter); try await h.answer(korean) }
+                            panel.route.next(failures: busyReads)
+                            try await panel.failDecision(after: letters[letter - 1])
+                            for letter in letters.dropFirst(letter) { h.type(letter) }
+                            try await finish(panel, word.expected)
+                        }))
+                    }
+                    cases.append(("recheck fails after letter \(letter), the panel's client activates later", {
+                        let panel = try await Panel(native: native), h = panel.h
+                        for letter in letters.prefix(letter) { h.type(letter) }
+                        if letter == 1 { try require(h.text == word.first, "The first letter was not composed: \(h.text)") }
+                        let reads = panel.route.reads, delivered = h.deliveredPhysical.count
+                        panel.route.next(failures: 2)
+                        panel.monitor.refresh(.inputClientChanged)
+                        for letter in letters.dropFirst(letter).prefix(1) { h.type(letter) }
+                        try require(h.deliveredPhysical.count == delivered + (letter < letters.count ? 1 : 0),
+                                    "A key was held while the field was read again")
+                        try await panel.waitForRead(reads + 1)
+                        panel.monitor.refresh(.inputClientChanged)
+                        for letter in letters.dropFirst(letter + 1) { h.type(letter) }
+                        try await finish(panel, word.expected)
+                    }))
+                }
+                // The rest of the word reaches the host while the field is unknown, and no key follows it.
+                cases.append(("only the first letter is composed", {
+                    let panel = try await Panel(native: native), h = panel.h
+                    panel.route.next(failures: 1)
+                    let captures = h.focusChecks.captureCount
+                    try await panel.failDecision(after: letters[0], recovers: false)
+                    h.type(letters.dropFirst().joined())
+                    try require(h.text == word.passed, "The rest of the word was not passed as typed: \(h.text)")
+                    // The route is confirmed again, but the read of the decision that follows fails too.
+                    try await panel.waitForDecisionRead(captures + 2)
+                    try require(h.text == word.passed, "The word was edited without its field being read: \(h.text)")
+                    h.focusChecks.failsAX = false
+                    try await finish(panel, word.expected)
+                }))
+            }
+        }
+        for word in words { // The app behind the panel owns its keys, so the observer leaves the panel's keys to it.
+            for failures in [0, 4] {
+                cases.append(("over an app that owns its keys, \(failures) route reads fail", {
+                    let panel = try await Panel(native: true), h = panel.h
+                    h.input.clientOwnedPID = getpid() + 4321
+                    h.observerTargetPID = 0
+                    panel.route.next(failures: failures)
+                    let reads = panel.route.reads
+                    try await panel.failDecision(after: String(word.raw.prefix(1)))
+                    if failures > 0 { // The reads made without a key have run out; the next key starts another.
+                        try await panel.waitForRead(reads + failures)
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    h.type(String(word.raw.dropFirst()))
+                    try require(h.text == word.passed, "The rest of the word was not passed as typed: \(h.text)")
+                    try await finish(panel, word.expected)
+                }))
+            }
+        }
+        for word in words { // The field did change: nothing typed so far is edited.
+            for found in [Found.otherField, .passwordField, .menu] {
+                cases.append(("the field changed to \(found)", {
+                    let panel = try await Panel(native: true), h = panel.h
+                    if found == .menu { panel.monitor.menuOpenedForQA() }
+                    panel.route.next(found, failures: 1)
+                    let reads = panel.route.reads
+                    try await panel.failDecision(after: String(word.raw.prefix(1)))
+                    h.type(String(word.raw.dropFirst()))
+                    let outputs = h.outputEventCount
+                    try require(h.text == word.passed, "The rest of the word was not passed as typed: \(h.text)")
+                    try await panel.waitForRead(reads + 2)
+                    try await Task.sleep(for: .milliseconds(20))
+                    try await h.answer(korean)
+                    try require(h.text == word.passed && h.outputEventCount == outputs && h.errors.isEmpty, "The word was edited: \(h.text)")
+                    panel.close()
+                }))
+            }
+        }
+        cases.append(("an app that never answers a decision", {
+            let panel = try await Panel(native: true), h = panel.h
+            h.focusChecks.failsAX = true
+            h.type("d")
+            try await Task.sleep(for: .milliseconds(1200))
+            let captures = h.focusChecks.captureCount
+            try await Task.sleep(for: .milliseconds(500))
+            try require(captures == 4 && h.focusChecks.captureCount == captures && h.errors.isEmpty,
+                        "The field was read \(h.focusChecks.captureCount) times for one letter")
+            panel.close()
+        }))
+        // Each case has its own field and mostly waits, so they run together.
+        let failures = await withTaskGroup(of: String?.self) { group in
+            for (name, run) in cases {
+                group.addTask { @MainActor in
+                    do { try await run(); return nil } catch { return "\(name): \((error as? DirectFailure)?.detail ?? "\(error)")" }
+                }
+            }
+            return await group.reduce(into: [String]()) { if let failure = $1 { $0.append(failure) } }
+        }
+        try require(failures.isEmpty, "\(failures.count) of \(cases.count) busy-field cases failed:\n" + failures.sorted().joined(separator: "\n"))
+        print("PASS a word stays whole when its app is too busy to answer: failed decision reads, failed rechecks, a late input client; changed fields, password fields and menus stay untouched")
+    }
+
     /// Letters typed into a field that has just opened reach it before the field is known.
     @MainActor static func firstWordChecks() async throws {
         let korean = ["sk": "나", "skan": "나무", "skanrk": "나무가", "rk": "가", "an": "무", "k": "ㅏ", "a": "ㅁ"]
@@ -1280,6 +1460,15 @@ struct DirectInputQA {
             h.input.updateRoute(field(h), known: true)
             try await finish(h)
             try require(h.text == "나무", "A field that shows its text late kept the English letters: \(h.text)")
+            h.input.reset()
+        }
+        do { // A busy host shows them after a whole check has given up, and no key follows.
+            let h = opened()
+            h.passedWordReadsUntilShown = 15
+            h.type("skan")
+            h.input.updateRoute(field(h), known: true)
+            try await finish(h)
+            try require(h.text == "나무" && h.passedWordChecks > 1, "A busy field kept the English letters: \(h.text)")
             h.input.reset()
         }
         do { // Only the passed letters are replaced: the same letters before them are not.
@@ -1740,6 +1929,7 @@ struct DirectInputQA {
     @MainActor static func run() async throws {
         try await routeChecksDuringTyping()
         try await failedInspectionChecks()
+        try await busyFieldChecks()
         try await firstWordChecks()
         try await switchedWordChecks()
         try await nativeBackspaceChecks()
@@ -2184,7 +2374,7 @@ struct DirectInputQA {
         do {
             let h = Harness(); h.input.enableForQA(); h.focusChecks.failsAX = true
             h.type("so"); try await h.settle(); h.flushWake()
-            try require(h.input.enabled && h.errors.isEmpty && h.requests.isEmpty, "An AX route error stopped the engine or started a retry")
+            try require(h.input.enabled && h.errors.isEmpty && h.requests.isEmpty, "An AX route error stopped the engine or started a decision")
             let count = h.outputEventCount
             let refreshes = h.routeRefreshes
             h.type("ka")
@@ -2208,7 +2398,7 @@ struct DirectInputQA {
                         "Typing did not resume Hangul conversion after an AX route error")
             h.input.reset()
         }
-        print("PASS AX routing failure: no automatic retry or retained keys; a new key rechecks the route and resumes Hangul in native/Direct")
+        print("PASS AX routing failure: no retained keys; a new key rechecks the route and resumes Hangul in native/Direct")
 
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()

@@ -10,6 +10,7 @@ struct PassedWord {
     private(set) var event: CGEvent
     /// Why the word has not been taken over, for the diagnostic log.
     var status: Check.Failure = .fieldNotConfirmed
+    private var failedChecks = 0
 
     init(_ letters: String, pid: Int64, event: CGEvent) {
         self.letters = letters
@@ -20,6 +21,13 @@ struct PassedWord {
     mutating func append(_ text: String, event: CGEvent) {
         letters += text
         self.event = event
+        failedChecks = 0
+    }
+
+    /// Whether a field that did not show the letters yet is worth another check: three for each letter.
+    mutating func canCheckAgain() -> Bool {
+        failedChecks += 1
+        return failedChecks < 3 && (status == .textDiffers || status == .unreadable)
     }
 
     enum Check: Equatable {
