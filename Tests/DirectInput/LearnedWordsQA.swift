@@ -23,12 +23,14 @@ struct LearnedWordsQA {
         defer { try? FileManager.default.removeItem(at: personal); defaults.removePersistentDomain(forName: suite) }
         let saved = try JSONDecoder().decode(LocalRuntimeConfiguration.self, from: Data(contentsOf: resources.appendingPathComponent("local-runtime.json")))
         let modelID = try PersonalState.modelID(ofModel: resources.appendingPathComponent(saved.model))
-        let release = try DirectRuntime(resources: resources, personalDirectory: personal, memory: CorrectionMemory())
-        _ = try await release.client.prepare()
-        let store = try LearnedWordStore(url: personal.appendingPathComponent("learned-words.json"), modelID: modelID, defaults: defaults)
+        // The model alone, without learned words.
+        let plain = try DirectRuntime(resources: resources, personalDirectory: personal, memory: CorrectionMemory())
+        _ = try await plain.client.prepare()
+        let store = LearnedWordStore.installed(modelID: modelID, directory: personal, defaults: defaults)
+        DiagnosticLog.shared.open(directory: personal.appendingPathComponent("log"))
         let frequencies = try WordFrequencies.load(resources.appendingPathComponent("rule-lexicon.json"))
         let corrections = personal.appendingPathComponent("corrections.json")
-        let runtime = DirectRuntime(client: release.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: store)
+        let runtime = DirectRuntime(client: plain.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: store)
 
         func read(_ raw: String, _ before: String, _ runtime: DirectRuntime) async throws -> DirectBackfill.Resolution {
             guard case .boundary(let result) = try await runtime.decide(.init(revision: 1, raw: raw, before: before, separator: " ")) else {
@@ -64,8 +66,8 @@ struct LearnedWordsQA {
         /// One field and one store with everything on: a first word typed before its field is known, a switch,
         /// a particle after it, acronyms, and the switched part learned after two times.
         func combined() async throws {
-            let words = try LearnedWordStore(url: personal.appendingPathComponent("combined.json"), modelID: modelID, defaults: defaults)
-            let runtime = DirectRuntime(client: release.client, frequencies: frequencies,
+            let words = LearnedWordStore(url: personal.appendingPathComponent("combined.json"), modelID: modelID, defaults: defaults)
+            let runtime = DirectRuntime(client: plain.client, frequencies: frequencies,
                                         correctionsURL: personal.appendingPathComponent("none.json"), memory: CorrectionMemory(), learned: words)
             for (time, first) in [(1, "눈"), (2, "눈"), (3, "sns")] {
                 let h = Harness(runtime: runtime)
@@ -102,18 +104,18 @@ struct LearnedWordsQA {
                 h.key("\r", code: 36)
             }
             // What follows a switched part is read by the model, not by a learned word, even one that wins in any context.
-            let always = try LearnedWordStore(url: personal.appendingPathComponent("always.json"), modelID: modelID, defaults: defaults)
+            let always = LearnedWordStore(url: personal.appendingPathComponent("always.json"), modelID: modelID, defaults: defaults)
             for _ in 0..<2 { try always.record(raw: "sns", towardEnglish: true, gap: 50) }
-            let leaning = DirectRuntime(client: release.client, frequencies: frequencies,
+            let leaning = DirectRuntime(client: plain.client, frequencies: frequencies,
                                         correctionsURL: personal.appendingPathComponent("none.json"), memory: CorrectionMemory(), learned: always)
             try require(try await read("sns", "산에 하얗게 쌓인 ", leaning).text == "sns", "The word meant to win in any context does not")
             for before in ["", "이번에 "] {
                 let request = DirectSession.Snapshot(revision: 1, raw: "gksrmfsns", before: before, separator: " ",
                                                      fixed: [.init(count: 6, text: "한글", koreanStart: 0)])
-                guard case .boundary(let learned) = try await leaning.decide(request), case .boundary(let plain) = try await release.decide(request) else {
+                guard case .boundary(let learned) = try await leaning.decide(request), case .boundary(let model) = try await plain.decide(request) else {
                     throw DirectFailure(detail: "No boundary decision")
                 }
-                try require(learned.text == plain.text && plain.text == "한글눈" && learned.basis?.learned == nil, "A learned word was applied after a switched part: \(learned.text)")
+                try require(learned.text == model.text && model.text == "한글눈" && learned.basis?.learned == nil, "A learned word was applied after a switched part: \(learned.text)")
             }
             try require(words.entries.map(\.count) == [2], "Typing a learned word, or pressing twice, changed the count")
             print("PASS four features together: first word before its field, switch, particle, acronym, and the switched part learned")
@@ -131,9 +133,9 @@ struct LearnedWordsQA {
         try await expect("sns", "산에 하얗게 쌓인 ", "눈", learned: false, "Korean context wins")
         try await expect("sns", "어제 온 3", "눈", learned: false, "Korean context wins")
         try await expect("sns", "share the photo on ", "sns", learned: true, "English context")
-        try await expect("snsthd", "", try await read("snsthd", "", release).text, learned: nil, "Other keys")
-        try require(try await read("sns", "", release).text == "눈", "A runtime without a store applied a learned word")
-        await release.learn(raw: "sus", before: "", text: "sus")
+        try await expect("snsthd", "", try await read("snsthd", "", plain).text, learned: nil, "Other keys")
+        try require(try await read("sns", "", plain).text == "눈", "A runtime without a store applied a learned word")
+        await plain.learn(raw: "sus", before: "", text: "sus")
         try require(store.entries.count == 1, "A runtime without a store learned a word")
 
         // The next Korean word does not reopen a learned reading, and the scores in the record stay the model's.
@@ -148,15 +150,15 @@ struct LearnedWordsQA {
         try require(store.entries.count == 1, "A word was learned while switched off")
         defaults.set(true, forKey: LearnedWordStore.enabledKey)
         let gap = store.entries[0].gap
-        let other = try LearnedWordStore(url: personal.appendingPathComponent("other.json"), modelID: modelID, defaults: defaults)
+        let other = LearnedWordStore(url: personal.appendingPathComponent("other.json"), modelID: modelID, defaults: defaults)
         var words = LearnedWords()
         for _ in 0..<2 { words.record(raw: "sns", towardEnglish: true, gap: -50, modelID: "another-model") }
         try JSONEncoder().encode(words).write(to: personal.appendingPathComponent("moved.json"))
-        let moved = try LearnedWordStore(url: personal.appendingPathComponent("moved.json"), modelID: modelID, defaults: defaults)
-        let movedRuntime = DirectRuntime(client: release.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: moved)
+        let moved = LearnedWordStore(url: personal.appendingPathComponent("moved.json"), modelID: modelID, defaults: defaults)
+        let movedRuntime = DirectRuntime(client: plain.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: moved)
         try require(try await read("sns", "", movedRuntime).text == "sns" && abs(moved.entries[0].gap - gap) < 1e-6 && moved.entries[0].modelID == modelID,
                     "The score of another model was not measured again")
-        let otherRuntime = DirectRuntime(client: release.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: other)
+        let otherRuntime = DirectRuntime(client: plain.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: other)
         await otherRuntime.learn(raw: "ssd", before: "", text: "ㄴㄴㅇ")
         await otherRuntime.learn(raw: "dir", before: "", text: "d야")
         try require(other.entries.isEmpty, "An acronym rule or a mixed reading was learned")
@@ -172,7 +174,12 @@ struct LearnedWordsQA {
         try require(store.entries.map(\.count) == [1], "A switch back did not undo one: \(store.entries.map(\.count))")
         try await expect("sns", "", "눈", learned: false, "Half a tilt")
         try await combined()
+        // What the feature logs has counts and states only.
+        DiagnosticLog.shared.flush()
+        let log = try String(contentsOf: personal.appendingPathComponent("log/diagnostic.log"), encoding: .utf8)
+        try require(log.contains("learned-words state=saved") && log.contains("learned-words state=changed-reading"), "Learning is not logged")
+        for text in ["sns", "sus", "눈", "년", "vpn", "photo", "하얗게"] { try require(!log.contains(text), "The diagnostic log has a typed word") }
         print("PASS learned words QA: two switches flip the word, context wins, a double press and a saved correction are left alone, "
-            + "off switch, another model, no store in a release")
+            + "off switch, another model, nothing typed in the diagnostic log")
     }
 }

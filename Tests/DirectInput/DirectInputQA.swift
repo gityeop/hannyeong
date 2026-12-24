@@ -543,7 +543,7 @@ struct DirectInputQA {
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await learnedWordChecks()
-                try await learnedWordReleaseChecks()
+                try await learnedWordStoreChecks()
                 try await nativeBackspaceChecks()
                 try await clientCommandDeleteChecks()
                 try await clientOwnedDeliveryChecks()
@@ -859,38 +859,65 @@ struct DirectInputQA {
         print("PASS learned words: finished, live and extended words, and the switched part of a mixed one; not a double press, Escape, secure input, password prompts or unconfirmed fields")
     }
 
-    /// A release never opens the store, not even over a file a diagnostic build left behind.
-    @MainActor static func learnedWordReleaseChecks() async throws {
+    /// The release's own Info.plist: words are learned in it, and the typing record stays hidden.
+    @MainActor static func learnedWordStoreChecks() async throws {
         let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
+        let manager = FileManager.default, file = fixture.directory.appendingPathComponent("learned-words.json")
+        func store(today: Int = 20_000) -> LearnedWordStore {
+            .installed(modelID: "qa-model", directory: fixture.directory, defaults: fixture.defaults, today: { today })
+        }
+        func mode(_ url: URL) throws -> Int { try manager.attributesOfItem(atPath: url.path)[.posixPermissions] as! Int }
         let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Resources/Hannyeong/Info.plist").standardizedFileURL
         let release = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as! [String: Any]
-        var diagnostic = release
-        diagnostic[TrainingDataRecorder.diagnosticBuildKey] = true
-        func store(_ info: [String: Any]?, model: String = "qa-model") throws -> LearnedWordStore? {
-            try .installed(modelID: model, info: info, directory: fixture.directory, defaults: fixture.defaults)
-        }
-        try require(try store(release) == nil && store(nil) == nil, "A release can learn words")
-        guard let words = try store(diagnostic) else { throw DirectFailure(detail: "A diagnostic build cannot learn words") }
-        try require(words.isEnabled && !FileManager.default.fileExists(atPath: fixture.directory.path), "Opening the store wrote a file")
-        try words.record(raw: "gid", towardEnglish: true, gap: 5)
-        try words.record(raw: "gid", towardEnglish: true, gap: 5)
-        let file = fixture.directory.appendingPathComponent("learned-words.json")
-        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
-        try require(mode == 0o600 && (try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)) == ["learned-words.json"],
+        try require(!TrainingDataRecorder.showsSetting(in: release), "A release shows the typing record")
+
+        // A new user: on without a setting, and no file until a word is switched.
+        let words = store()
+        try require(words.isEnabled && words.isReadable && words.entries.isEmpty && !manager.fileExists(atPath: fixture.directory.path),
+                    "Learning is not on for a new user, or opening it wrote a file")
+        for _ in 0..<2 { try words.record(raw: "gid", towardEnglish: true, gap: 5) }
+        try require(try mode(file) == 0o600 && mode(fixture.directory) == 0o700 &&
+                    manager.contentsOfDirectory(atPath: fixture.directory.path) == ["learned-words.json"],
                     "The learned words are readable by others, or a second file was left")
-        let saved = try Data(contentsOf: file)
-        try require(try store(release) == nil && Data(contentsOf: file) == saved, "A release opened or changed the learned words")
-        try require(try store(diagnostic)?.entries.first?.count == 2, "The learned words did not survive a restart")
+        try require(store().word("gid")?.count == 2, "The learned words did not survive a restart")
+
+        // An updating user keeps the files that were there.
+        let corrections = fixture.directory.appendingPathComponent("corrections.json")
+        try Data("{}".utf8).write(to: corrections)
+        try Data(#"{"entries":[{"raw":"gid","count":2,"gap":5,"modelID":"qa-model"}]}"#.utf8).write(to: file)
+        try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        let updated = store()
+        try require(try updated.word("gid")?.count == 2 && mode(file) == 0o600 && Data(contentsOf: corrections) == Data("{}".utf8),
+                    "An earlier file was not taken over, or stayed readable by others")
+
+        // Used words stay; the rest leave the file after half a year.
+        try updated.record(raw: "so", towardEnglish: false, gap: -5)
+        try store(today: 20_100).use("gid")
+        let later = store(today: 20_000 + LearnedWords.keepDays + 1)
+        try require(later.entries.map(\.raw) == ["gid"] && !String(decoding: Data(contentsOf: file), as: UTF8.self).contains("\"so\""),
+                    "A word unused for half a year is still saved")
+
         fixture.defaults.set(false, forKey: LearnedWordStore.enabledKey)
-        try require(words.word("gid") == nil && words.entries.count == 1, "The off switch still applies a word, or forgot it")
+        try require(!later.isEnabled && later.word("gid") == nil && later.entries.count == 1, "The off switch still applies a word, or forgot it")
         fixture.defaults.set(true, forKey: LearnedWordStore.enabledKey)
-        try words.remove(words.entries)
-        try require(try store(diagnostic)?.entries.isEmpty == true, "A deleted word came back")
-        try Data("{".utf8).write(to: file)
-        do { _ = try store(diagnostic); throw DirectFailure(detail: "An unreadable file was treated as empty") }
-        catch is DecodingError {}
-        print("PASS learned words store: diagnostic build only, owner-only file, off switch, deletion; a release neither reads nor writes it")
+        try later.remove(later.entries)
+        try require(store().entries.isEmpty, "A deleted word came back")
+
+        // An unreadable file is left alone and nothing is learned until everything is deleted.
+        let broken = Data("{".utf8)
+        try broken.write(to: file)
+        let unreadable = store()
+        do { try unreadable.record(raw: "gid", towardEnglish: true, gap: 5); throw DirectFailure(detail: "A word was learned over an unreadable file") }
+        catch LearnedWordStore.Failure.unreadable {}
+        try require(try !unreadable.isEnabled && !unreadable.isReadable && Data(contentsOf: file) == broken, "An unreadable file was used or changed")
+        try unreadable.removeAll()
+        try require(unreadable.isEnabled && !manager.fileExists(atPath: file.path), "Deleting everything left the file, or did not start again")
+        try unreadable.record(raw: "gid", towardEnglish: true, gap: 5)
+        try unreadable.removeAll()
+        try require(try unreadable.entries.isEmpty && manager.contentsOfDirectory(atPath: fixture.directory.path) == ["corrections.json"],
+                    "Deleting everything left words, or touched another file")
+        print("PASS learned words store: on in a release, owner-only file, earlier and unreadable files, off switch, half a year unused, deletion; the typing record stays hidden")
     }
 
     static func typingRecordFileChecks() throws {

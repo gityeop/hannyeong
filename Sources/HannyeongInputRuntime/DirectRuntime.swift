@@ -67,6 +67,10 @@ actor DirectRuntime {
             return .live(projection)
         }
         DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(current.reading.text), source: current.source)
+        if current.learned != nil {
+            do { try learned?.use(request.raw) }
+            catch { DiagnosticLog.shared.record("learned-words", ["state": "not-saved", "error": .error(error)]) }
+        }
         if current.learned?.changed == true { DiagnosticLog.shared.record("learned-words", ["state": "changed-reading"]) }
         let scores = current.learned?.scores ?? current.reading.probabilities
         // One certain reading from the model's path is the lexicon's, not the model's.

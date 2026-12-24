@@ -23,7 +23,7 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
             switch self {
             case .correction(let entry): [entry.raw, entry.preferred, entry.rejected, entry.before]
             case .entity(let name): [name, "엔티티"]
-            case .learned(let word, let korean): [word.raw, korean, "전환 기억"]
+            case .learned(let word, let korean): [word.raw, korean, "고친 횟수"]
             }
         }
     }
@@ -230,7 +230,7 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
             case "raw": return textCell(word.raw)
             case "preferred": return textCell(word.count > 0 ? word.raw : korean)
             case "rejected": return textCell(word.count > 0 ? korean : word.raw)
-            default: return textCell("전환 기억 \(abs(word.count))/\(LearnedWord.limit)", color: .secondaryLabelColor)
+            default: return textCell("고친 횟수 \(abs(word.count))/\(LearnedWord.limit)", color: .secondaryLabelColor)
             }
         }
         guard case .correction(let entry) = item else { return nil }
@@ -311,14 +311,14 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
         if !words.isEmpty, words.count == rows.count {
             deleteButton.isEnabled = !isChanging
             deleteButton.title = words.count > 1 ? "선택한 \(words.count)개 삭제…" : "선택한 기억 삭제…"
-            detail.showMessage("오른쪽 ⌘로 바꾼 단어입니다. 같은 키를 칠 때 이쪽으로 기울이고, 앞 글이 뚜렷하면 앞 글을 따릅니다.\n"
-                + "두 번 바꾸면 전부, 한 번이면 절반만 기울입니다. 반대로 바꾸면 한 칸 돌아갑니다. 앞 글은 저장하지 않습니다.", title: "전환 기억")
+            detail.showMessage("오른쪽 ⌘로 고친 단어입니다. 두 번 고치면 앞 글에 어울릴 때 고친 대로 쓰고, 반대로 고치면 한 번 줄어듭니다.\n"
+                + "앞 글은 저장하지 않고, \(LearnedWords.keepDays)일 동안 쓰지 않은 단어는 지웁니다.", title: "고친 단어 기억")
             return
         }
         deleteButton.isEnabled = !selected.isEmpty && selected.count == rows.count && !isChanging
         deleteButton.title = selected.count > 1 ? "선택한 \(selected.count)개 삭제…" : "선택한 교정 삭제…"
         if rows.count > 1, rows.count != selected.count {
-            detail.showMessage(words.isEmpty ? "엔티티 이름을 수정하거나 삭제하려면 하나만 선택해 주세요." : "전환 기억은 전환 기억끼리만 함께 선택해 주세요.", title: "선택한 항목")
+            detail.showMessage(words.isEmpty ? "엔티티 이름을 수정하거나 삭제하려면 하나만 선택해 주세요." : "고친 단어 기억은 따로 선택해 주세요.", title: "선택한 항목")
             return
         }
         guard let entry = selected.first else {
@@ -441,7 +441,7 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
 
     private func deleteLearned(_ words: [LearnedWord], in window: NSWindow) {
         let alert = NSAlert()
-        alert.messageText = "선택한 전환 기억 \(words.count)개를 삭제할까요?"
+        alert.messageText = "고친 단어 기억 \(words.count)개를 삭제할까요?"
         alert.addButton(withTitle: "삭제")
         alert.addButton(withTitle: "취소")
         alert.beginSheetModal(for: window) { [weak self] response in

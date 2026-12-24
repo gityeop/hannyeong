@@ -18,12 +18,25 @@ public struct LearnedWord: Codable, Equatable, Sendable {
     public internal(set) var gap: Double
     /// The model `gap` was measured with.
     public internal(set) var modelID: String
+    /// The day it was last switched or read, in days since 1970.
+    public internal(set) var lastUsed: Int
 
-    public init(raw: String, count: Int, gap: Double, modelID: String) {
+    public init(raw: String, count: Int, gap: Double, modelID: String, lastUsed: Int = LearnedWords.today()) {
         self.raw = raw
         self.count = count
         self.gap = gap
         self.modelID = modelID
+        self.lastUsed = lastUsed
+    }
+
+    /// Files written before days were kept count as used today.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        raw = try values.decode(String.self, forKey: .raw)
+        count = try values.decode(Int.self, forKey: .count)
+        gap = try values.decode(Double.self, forKey: .gap)
+        modelID = try values.decode(String.self, forKey: .modelID)
+        lastUsed = try values.decodeIfPresent(Int.self, forKey: .lastUsed) ?? LearnedWords.today()
     }
 
     /// The Korean score minus the English score, from the model's probabilities of the two whole readings.
@@ -57,6 +70,11 @@ public struct LearnedWord: Codable, Equatable, Sendable {
 
 /// The switched words, at most one entry per key sequence.
 public struct LearnedWords: Codable, Sendable {
+    public static let limit = 500
+    /// A word neither switched nor typed for this long is forgotten.
+    public static let keepDays = 180
+    public static func today() -> Int { Int(Date().timeIntervalSince1970 / 86_400) }
+
     public private(set) var entries: [LearnedWord] = []
 
     public init() {}
@@ -65,13 +83,30 @@ public struct LearnedWords: Codable, Sendable {
 
     /// One switch moves the count one step, so a switch back undoes one. At zero the word is forgotten.
     @discardableResult
-    public mutating func record(raw: String, towardEnglish: Bool, gap: Double, modelID: String) -> LearnedWord? {
+    public mutating func record(raw: String, towardEnglish: Bool, gap: Double, modelID: String, today: Int = LearnedWords.today()) -> LearnedWord? {
         let count = (self[raw]?.count ?? 0) + (towardEnglish ? 1 : -1)
         entries.removeAll { $0.raw == raw }
         guard count != 0 else { return nil }
-        let word = LearnedWord(raw: raw, count: max(-LearnedWord.limit, min(LearnedWord.limit, count)), gap: gap, modelID: modelID)
+        let word = LearnedWord(raw: raw, count: max(-LearnedWord.limit, min(LearnedWord.limit, count)), gap: gap,
+                               modelID: modelID, lastUsed: today)
         entries.append(word)
+        tidy(today: today)
         return word
+    }
+
+    /// Whether this is the word's first use today.
+    public mutating func use(_ raw: String, today: Int = LearnedWords.today()) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.raw == raw }), entries[index].lastUsed < today else { return false }
+        entries[index].lastUsed = today
+        return true
+    }
+
+    /// Forgets words unused for `keepDays`, then the ones unused longest beyond `limit`.
+    public mutating func tidy(today: Int = LearnedWords.today()) {
+        entries.removeAll { today - $0.lastUsed > Self.keepDays }
+        while entries.count > Self.limit, let oldest = entries.map(\.lastUsed).min() {
+            entries.remove(at: entries.firstIndex { $0.lastUsed == oldest }!)
+        }
     }
 
     /// Another model scores the word differently, so its gap is measured again.
