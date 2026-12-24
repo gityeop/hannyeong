@@ -1313,7 +1313,7 @@ final class DirectInputTap {
         }
         #if !DIRECT_INPUT_QA
         let app = UsageStats.frontmostApp
-        UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil, app: app)
+        UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil && request.fixed.isEmpty, app: app)
         if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
             UsageStats.shared.record(.priorWordCorrection, app: app)
         }
