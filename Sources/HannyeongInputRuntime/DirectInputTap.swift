@@ -69,6 +69,9 @@ final class DirectInputTap {
     private var modelTask: Task<Void, Never>?
     private var ready: (DirectSession.Snapshot, DirectSession.Decision, DirectFocus)?
     private var lastDecided: DirectSession.Snapshot?
+    /// The last decision whose field could not be read, and how many times in a row that failed.
+    private var unreadDecision: (request: DirectSession.Snapshot, failures: Int)?
+    private static let rereadDelays: [TimeInterval] = [0, 0.15, 0.4]
     private var basicDecision: (DirectSession.Snapshot, DirectSession.Projection)?
     /// The rest of a Notion Backspace, applied once Notion has removed its own character.
     private var nativeRepair: DirectSession.Edit?
@@ -483,7 +486,10 @@ final class DirectInputTap {
                 guard current.pid == word.pid, current.letters == word.letters, !self.routeChecking,
                       self.textRoute?.matches(route) == true else { self.checkPassedLetters(); return }
                 switch result {
-                case .failed(let failure): self.passedWord!.status = failure
+                case .failed(let failure):
+                    self.passedWord!.status = failure
+                    // A busy app shows the last letter late, and no key may follow it.
+                    if self.passedWord!.canCheckAgain() { self.checkPassedLetters() }
                 case .found: self.composePassedWord(current)
                 }
             }
@@ -587,6 +593,20 @@ final class DirectInputTap {
         latencyLogger.error("Input target inspection failed: \(error.detail, privacy: .public)")
         beginRouteCheck()
         // A fresh focus/menu/command/key event may classify a new route. Never retry AX here.
+    }
+
+    /// An app that is still busy with the last key fails the decision's read of its field and sends no
+    /// notification afterwards. Until the route is read again, the letters that follow stay as typed
+    /// beside the ones already composed. An app that keeps failing is left until the next key.
+    private func rereadRoute(for request: DirectSession.Snapshot) {
+        let failures = unreadDecision?.request == request ? unreadDecision!.failures : 0
+        guard failures < Self.rereadDelays.count else { return }
+        unreadDecision = (request, failures + 1)
+        let epoch = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rereadDelays[failures]) { [weak self] in
+            guard let self, self.enabled, self.routeChecking, self.generation == epoch else { return }
+            self.refreshRoute(.decisionUnread)
+        }
     }
 
     private func isSoftwareText(_ event: CGEvent) -> Bool {
@@ -785,6 +805,8 @@ final class DirectInputTap {
             updateRoute(nil, known: false)
             refreshRoute(.routeChanged)
         }
+        // The observer leaves this to the tap when the app behind a panel owns its own keys.
+        if !nativeClientRoute, type == .keyDown, routeChecking || !routeKnown { refreshRoute(.keyWhileChecking) }
         if passthroughWord, let passedPID = passthroughPID, passedPID > 0, targetPID > 0, targetPID != passedPID {
             passthroughWord = false
             passthroughPID = nil
@@ -1126,7 +1148,10 @@ final class DirectInputTap {
                     self.modelTask = nil
                     guard self.enabled else { return }
                     guard self.generation == epoch else { self.requestDecision(); return }
-                    if let routeError = error as? DirectFocus.RouteError { self.routeFailed(routeError) }
+                    if let routeError = error as? DirectFocus.RouteError {
+                        self.routeFailed(routeError)
+                        self.rereadRoute(for: request)
+                    }
                     else { self.stop(error) }
                 }
             }
