@@ -36,6 +36,8 @@ enum DirectBackfill {
         var score: Double?
         var englishScore: Double?
         var koreanScore: Double?
+        /// Nil when no switched word applied, otherwise whether it changed the reading.
+        var learned: Bool?
     }
 
     // Kept identical to CompositionSession.Backfill; model probabilities are not measured accuracy.

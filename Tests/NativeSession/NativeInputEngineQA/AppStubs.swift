@@ -13,6 +13,7 @@ enum PriorWordCorrectionSettings {
 enum LocalModelService {
     static func client() throws -> Int { 0 }
     static func wordFrequencies() throws -> Int { 0 }
+    static let learnedWords: Int? = nil
 }
 final class CorrectionStore {
     static let shared = CorrectionStore()

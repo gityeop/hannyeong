@@ -33,6 +33,7 @@ final class NativeInputEngine: NSObject {
         do {
             engine = try TypingEngine.native(client: LocalModelService.client(), frequencies: LocalModelService.wordFrequencies(),
                 correctionsURL: CorrectionStore.shared.url, memory: CorrectionStore.shared.load(),
+                learnedWords: LocalModelService.learnedWords,
                 replaceNativeSheet: { [weak self] expected, replacement in
                     guard let self, let savePanel = self.savePanel else { throw NativeSheetReplacement.unavailable }
                     let began = DispatchTime.now().uptimeNanoseconds

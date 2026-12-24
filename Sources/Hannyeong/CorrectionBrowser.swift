@@ -1,14 +1,21 @@
 import AppKit
 import HannyeongCore
+import HannyeongInputRuntime
 
 @MainActor
 final class CorrectionsViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private enum Row: Equatable {
         case correction(CorrectionExample)
         case entity(String)
+        case learned(LearnedWord, korean: String)
 
         var correction: CorrectionExample? {
             if case .correction(let entry) = self { return entry }
+            return nil
+        }
+
+        var learned: LearnedWord? {
+            if case .learned(let word, _) = self { return word }
             return nil
         }
 
@@ -16,6 +23,7 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
             switch self {
             case .correction(let entry): [entry.raw, entry.preferred, entry.rejected, entry.before]
             case .entity(let name): [name, "엔티티"]
+            case .learned(let word, let korean): [word.raw, korean, "고친 횟수"]
             }
         }
     }
@@ -23,6 +31,7 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
     private let store: CorrectionStore
     private let entities: RegisteredEntitySettings
     private let localClient: LocalDecisionClient?
+    private let learned: LearnedWordStore?
     private let searchSurface = SettingsSearchSurface()
     private var search: NSTextField { searchSurface.field }
     private let count = NSTextField(labelWithString: "")
@@ -36,8 +45,9 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
     private var visible: [Row] = []
 
     init(store: CorrectionStore? = nil, localClient: LocalDecisionClient? = nil,
-         entities: RegisteredEntitySettings = .init()) {
+         entities: RegisteredEntitySettings = .init(), learned: LearnedWordStore? = nil) {
         self.store = store ?? .shared
+        self.learned = learned ?? LocalModelService.learnedWords
         self.entities = entities
         self.localClient = localClient
         super.init(nibName: nil, bundle: nil)
@@ -163,7 +173,8 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
 
     @objc func reload() {
         do {
-            entries = entities.names.map(Row.entity) + (try store.load().entries.reversed().map(Row.correction))
+            entries = try entities.names.map(Row.entity) + store.load().entries.reversed().map(Row.correction)
+                + (learned?.entries ?? []).map { .learned($0, korean: try HangulComposer.compose($0.raw)) }
             filter()
         } catch {
             AppSupport.shared.reportConfigurationError(error)
@@ -212,6 +223,14 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
             case "raw": return textCell(name)
             case "scope": return textCell("엔티티", color: .secondaryLabelColor)
             default: return nil
+            }
+        }
+        if case .learned(let word, let korean) = item {
+            switch column {
+            case "raw": return textCell(word.raw)
+            case "preferred": return textCell(word.count > 0 ? word.raw : korean)
+            case "rejected": return textCell(word.count > 0 ? korean : word.raw)
+            default: return textCell("고친 횟수 \(abs(word.count))/\(LearnedWord.limit)", color: .secondaryLabelColor)
             }
         }
         guard case .correction(let entry) = item else { return nil }
@@ -288,10 +307,18 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
             detail.showEntity(name)
             return
         }
+        let words = rows.compactMap(\.learned)
+        if !words.isEmpty, words.count == rows.count {
+            deleteButton.isEnabled = !isChanging
+            deleteButton.title = words.count > 1 ? "선택한 \(words.count)개 삭제…" : "선택한 기억 삭제…"
+            detail.showMessage("오른쪽 ⌘로 고친 단어입니다. 두 번 고치면 앞 글에 어울릴 때 고친 대로 쓰고, 반대로 고치면 한 번 줄어듭니다.\n"
+                + "앞 글은 저장하지 않고, \(LearnedWords.keepDays)일 동안 쓰지 않은 단어는 지웁니다.", title: "고친 단어 기억")
+            return
+        }
         deleteButton.isEnabled = !selected.isEmpty && selected.count == rows.count && !isChanging
         deleteButton.title = selected.count > 1 ? "선택한 \(selected.count)개 삭제…" : "선택한 교정 삭제…"
         if rows.count > 1, rows.count != selected.count {
-            detail.showMessage("엔티티 이름을 수정하거나 삭제하려면 하나만 선택해 주세요.", title: "선택한 항목")
+            detail.showMessage(words.isEmpty ? "엔티티 이름을 수정하거나 삭제하려면 하나만 선택해 주세요." : "고친 단어 기억은 따로 선택해 주세요.", title: "선택한 항목")
             return
         }
         guard let entry = selected.first else {
@@ -375,6 +402,11 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
             return
         }
         let rows = selectedRows
+        let words = rows.compactMap(\.learned)
+        if !words.isEmpty, words.count == rows.count {
+            deleteLearned(words, in: window)
+            return
+        }
         let selected = rows.compactMap(\.correction)
         guard !selected.isEmpty, selected.count == rows.count else { return }
         let alert = NSAlert()
@@ -404,6 +436,22 @@ final class CorrectionsViewController: NSViewController, NSTableViewDataSource, 
                     self.detail.showMessage("교정을 삭제하지 못했습니다. 새로고침한 뒤 다시 시도해 주세요.")
                 }
             }
+        }
+    }
+
+    private func deleteLearned(_ words: [LearnedWord], in window: NSWindow) {
+        let alert = NSAlert()
+        alert.messageText = "고친 단어 기억 \(words.count)개를 삭제할까요?"
+        alert.addButton(withTitle: "삭제")
+        alert.addButton(withTitle: "취소")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            do { try self.learned?.remove(words) } catch {
+                AppSupport.shared.reportConfigurationError(error)
+                self.detail.showMessage("기억을 삭제하지 못했습니다. 새로고침한 뒤 다시 시도해 주세요.")
+                return
+            }
+            self.reload()
         }
     }
 

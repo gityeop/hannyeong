@@ -1,5 +1,6 @@
 import Foundation
 import HannyeongCore
+import HannyeongInputRuntime
 import os
 
 @MainActor
@@ -44,6 +45,15 @@ enum LocalModelService {
         _ = try client()
         return cachedPersonal!
     }
+
+    /// Words switched by hand. Nil only where the model itself cannot be opened.
+    static let learnedWords: LearnedWordStore? = {
+        do { return LearnedWordStore.installed(modelID: try personalState().modelID) }
+        catch {
+            DiagnosticLog.shared.record("learned-words", ["state": "no-model", "error": .error(error)])
+            return nil
+        }
+    }()
 
     private static func selectPersonalState(model: URL) throws -> PersonalStateSelection {
         let directory = FileManager.default.homeDirectoryForCurrentUser

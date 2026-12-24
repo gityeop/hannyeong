@@ -31,6 +31,8 @@ struct DirectSession {
     struct Projection: Equatable {
         let text: String
         let koreanStart: Int?
+        /// `DirectBackfill.Basis.learned`, for a word no boundary decision finishes.
+        var learned: Bool?
         init(text: String, raw: String) throws {
             guard let candidate = try CandidateBuilder.candidates(for: raw, includeSplits: true).first(where: { $0.text == text }) else {
                 throw DirectFailure(detail: "The existing model returned an invalid direct-input candidate.")
@@ -71,6 +73,7 @@ struct DirectSession {
     private(set) var revision = 0
     private var koreanStart: Int?
     private var manualCurrent = false
+    private var learnedCurrent: Bool?
     /// How many keys the word had when its language was last chosen by hand.
     private var manualCount = 0
     private var fixed: [FixedPart] = []
@@ -103,6 +106,7 @@ struct DirectSession {
         var separator: String
         var manualText: String?
         var alternate: String?
+        let learned: Bool?
         let fixed: [FixedPart]
         var displayed: String { text + separator }
     }
@@ -129,6 +133,13 @@ struct DirectSession {
     }
     var hasDecision: Bool { !completed.isEmpty || (!raw.isEmpty && !manualCurrent) }
 
+    /// The parts of `feedbackTarget` that right Command switched before more letters followed, and whether
+    /// its text still waits for a decision on those letters.
+    var feedbackParts: (fixed: [FixedPart], isPending: Bool) {
+        if !raw.isEmpty { return (fixed, !manualCurrent) }
+        if let word = completed.last { return (word.fixed, word.manualText == nil) }
+        return (lastWord?.fixed ?? [], false)
+    }
     var feedbackTarget: FeedbackTarget? {
         if !raw.isEmpty {
             return .init(revision: revision, raw: raw,
@@ -153,6 +164,7 @@ struct DirectSession {
             reverseCurrent = (displayed, koreanStart, fixed)
             koreanStart = projection.koreanStart
             fixed = []
+            learnedCurrent = nil
             manualCurrent = true
             manualCount = raw.count
             return replace(with: projection.text)
@@ -182,9 +194,9 @@ struct DirectSession {
     }
 
     /// Words the host shows that no boundary decision will finish once the context is left.
-    var unfinishedWords: [(id: UUID, raw: String, text: String, separator: String, manual: Bool)] {
-        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil || !$0.fixed.isEmpty) } +
-            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent || !fixed.isEmpty)])
+    var unfinishedWords: [(id: UUID, raw: String, text: String, separator: String, manual: Bool, learned: Bool?)] {
+        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil || !$0.fixed.isEmpty, $0.learned) } +
+            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent || !fixed.isEmpty, learnedCurrent)])
     }
 
     /// The separator has already reached the host. Only analysis records wait, never keys.
@@ -192,7 +204,8 @@ struct DirectSession {
         precondition(!raw.isEmpty)
         revision += 1
         completed.append(CompletedWord(id: currentWordID, revision: revision, raw: raw, text: displayed, separator: separator,
-                                      manualText: manualCurrent ? displayed : nil, alternate: reverseCurrent?.text, fixed: fixed))
+                                      manualText: manualCurrent ? displayed : nil, alternate: reverseCurrent?.text, learned: learnedCurrent, fixed: fixed))
+        learnedCurrent = nil
         raw = ""
         displayed = ""
         koreanStart = nil
@@ -218,6 +231,7 @@ struct DirectSession {
             manualCurrent = false
         }
         reverseCurrent = nil
+        learnedCurrent = nil
         let switched = manualCurrent && raw.count >= manualCount
         fixSwitchedPart()
         raw += letters
@@ -231,6 +245,7 @@ struct DirectSession {
     mutating func backspace() throws -> Edit {
         guard !raw.isEmpty else { throw DirectFailure(detail: "Direct input has no owned word to delete.") }
         raw.removeLast()
+        learnedCurrent = nil
         reverseCurrent = nil
         revision += 1
         if let part = fixed.last, raw.count <= part.count {
@@ -252,6 +267,7 @@ struct DirectSession {
             manualCurrent = false
         }
         reverseCurrent = nil
+        learnedCurrent = nil
         if manualCurrent, raw.count >= manualCount {
             fixSwitchedPart()
             koreanStart = nil
@@ -264,10 +280,11 @@ struct DirectSession {
     mutating func accept(_ projection: Projection, for request: Snapshot) -> Edit? {
         guard request.separator == nil, snapshot == request else { return nil }
         koreanStart = projection.koreanStart
+        learnedCurrent = projection.learned
         return replace(with: projection.text)
     }
 
-    mutating func restoreRaw() -> Edit { koreanStart = nil; fixed = []; revision += 1; return replace(with: raw) }
+    mutating func restoreRaw() -> Edit { koreanStart = nil; fixed = []; learnedCurrent = nil; revision += 1; return replace(with: raw) }
 
     mutating func toggleLanguage() throws -> Edit? {
         revision += 1
@@ -277,6 +294,7 @@ struct DirectSession {
             else { koreanStart = try Self.otherKoreanStart(displayed, raw: raw, fixed: fixed) }
             let text = try reverseCurrent?.text ?? Self.text(raw, fixed: fixed, koreanStart: koreanStart)
             reverseCurrent = previous
+            learnedCurrent = nil
             manualCurrent = true
             manualCount = raw.count
             return replace(with: text)
@@ -345,6 +363,7 @@ struct DirectSession {
         contextID = UUID()
         raw = ""
         displayed = ""
+        learnedCurrent = nil
         context = ""
         koreanStart = nil
         manualCurrent = false

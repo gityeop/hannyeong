@@ -168,6 +168,10 @@ private struct GeneralSettingsView: View {
                                 .focusable(false)
                                 .accessibilityIdentifier("prior-word-correction-enabled")
                         }
+                        if let words = LocalModelService.learnedWords {
+                            Divider()
+                            LearnedWordsSettingsRow(words: words)
+                        }
                     }
                 }
                 SettingsCard {
@@ -266,6 +270,46 @@ private struct TypingRecordSettingsCard: View {
                     .focusable(false)
                     .accessibilityIdentifier("typing-record-enabled")
             }
+        }
+    }
+}
+
+@MainActor
+private struct LearnedWordsSettingsRow: View {
+    let words: LearnedWordStore
+    @AppStorage(LearnedWordStore.enabledKey) private var enabled = true
+    @State private var isReadable = true
+    @State private var confirmDelete = false
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("고친 단어 기억").font(.system(size: 14, weight: .medium))
+                Text(isReadable ? "오른쪽 ⌘로 두 번 고친 단어를 기억했다가 앞 글에 맞으면 고친 대로 씁니다."
+                     : "기억 파일을 읽지 못해 쓰지 않고 있습니다. 모두 지우면 다시 기억합니다.")
+                    .font(.system(size: 12)).foregroundStyle(isReadable ? Color.secondary : Color.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("모두 지우기…") { confirmDelete = true }
+                .buttonStyle(SettingsSmallButtonStyle())
+                .focusable(false)
+                .accessibilityIdentifier("learned-words-delete-all")
+            Toggle("고친 단어 기억", isOn: $enabled)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .focusable(false)
+                .accessibilityIdentifier("learned-words-enabled")
+        }
+        .onAppear { isReadable = words.isReadable }
+        .confirmationDialog(isReadable ? "기억한 단어 \(words.entries.count)개를 모두 지울까요?" : "읽지 못한 기억 파일을 지울까요?",
+                            isPresented: $confirmDelete) {
+            Button("모두 지우기", role: .destructive) {
+                do { try words.removeAll() } catch { AppSupport.shared.reportConfigurationError(error) }
+                isReadable = words.isReadable
+            }
+            Button("취소", role: .cancel) {}
         }
     }
 }
