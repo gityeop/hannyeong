@@ -64,6 +64,8 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
     private var activePID: pid_t?
     private var foreignKeyboardPID: pid_t?
     private var textTarget: DirectFocus?
+    /// The process last found to have no text field for its keys.
+    private(set) var nonTextPID: pid_t?
     // Worker-only ownership. Sources are installed on the main run loop.
     private var observers: [pid_t: AXObserver] = [:]
     private var keyboardSources: [pid_t: Bool] = [:]
@@ -286,6 +288,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
                         lastTextRoute = isText
                     }
                     textTarget = target
+                    nonTextPID = target != nil || focus.blocked == .otherKeyboardOwner ? nil : focus.pid ?? activePID
                     noteRoute(focus.pid, blocked: focus.blocked, menu: focus.target != nil && target == nil)
                     changed(target, true, keyboardPIDs)
                 case .failure(let error):
@@ -409,6 +412,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
             noteRoute(activePID, blocked: nil, menu: true)
             generation += 1
             textTarget = nil
+            nonTextPID = activePID
             changed(nil, true, systemKeyboardPIDs)
             refresh(.menuOpened)
         } else if name == kAXMenuClosedNotification {
