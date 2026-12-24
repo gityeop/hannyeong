@@ -9,6 +9,7 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
     enum RefreshReason: String {
         case routeChanged
         case keyWhileChecking
+        case decisionUnread
         case startup
         case sourceResumed
         case appActivated
@@ -207,7 +208,8 @@ final class InputRouteMonitor: NSObject, @unchecked Sendable {
 
     func refresh(_ reason: RefreshReason = .routeChanged) {
         guard !stopped else { return }
-        if probing && reason == .keyWhileChecking { return }
+        // The read in progress answers these.
+        if probing && (reason == .keyWhileChecking || reason == .decisionUnread) { return }
         generation += 1
         refreshReason = reason
         failedProbes = 0
