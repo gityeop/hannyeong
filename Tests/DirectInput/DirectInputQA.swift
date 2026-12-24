@@ -466,13 +466,28 @@ private final class Harness {
                 try await settle()
                 return
             }
+            if !request.fixed.isEmpty {
+                continuation.resume(returning: .boundary(.init(text: value, replacement: nil, next: nil, basis: .init(source: "manual"))))
+                try await settle()
+                return
+            }
             // Existing tests use certain decisions, so they do not retain ambiguous history.
             let reading = DirectBackfill.Reading(text: value, probabilities: [value: 1])
             let frequencies = try JSONDecoder().decode(WordFrequencies.self, from: Data("{\"english\":{},\"korean\":{}}".utf8))
             let result = try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator), before: request.before,
                 previous: request.recent, decided: reading, alternate: request.recent == nil ? nil : reading, frequencies: frequencies)
             continuation.resume(returning: .boundary(result))
-        } else { continuation.resume(returning: .live(try .init(text: value, raw: request.raw))) }
+        } else if request.fixed.isEmpty { continuation.resume(returning: .live(try .init(text: value, raw: request.raw))) }
+        else {
+            let readings = try ([nil] + (0...request.raw.count).map { $0 }).map {
+                try DirectSession.Projection(raw: request.raw, fixed: request.fixed, koreanStart: $0)
+            }
+            guard let reading = readings.first(where: { $0.text == value }) else {
+                continuation.resume(returning: .live(readings[0]))
+                throw DirectFailure(detail: "\(value) does not keep the switched part of \(request.raw)")
+            }
+            continuation.resume(returning: .live(reading))
+        }
         try await settle()
     }
     /// Answers every open request by its keys, keeping unlisted keys as typed, until none follows.
@@ -524,6 +539,7 @@ struct DirectInputQA {
                 try remoteScreenChecks()
                 try await failedInspectionChecks()
                 try await firstWordChecks()
+                try await switchedWordChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
                 try await nativeBackspaceChecks()
@@ -611,6 +627,26 @@ struct DirectInputQA {
         try require(events.first { $0.kind == .delete }?.count == 2, "Backspaces were not counted")
         try require(events.last?.selected == "가" && events.last?.end == "return", "The word before Return was lost")
         try require(Set(events.map(\.appBundleID)).count == 1 && events.allSatisfy { !$0.timestamp.isEmpty }, "An event has no app or time")
+
+        // A word switched part way is one word: its keys, what it became and the switch stay together.
+        let switched = RecordFixture(); defer { switched.remove() }
+        let (switchedRecorder, switchedHost) = recording(switched)
+        switchedHost.type("cmd")
+        try await switchedHost.answer(["cmd": "층"])
+        switchedHost.rightTap()
+        switchedHost.type("fmf")
+        try await switchedHost.answer(["cmdf": "cmdㄹ", "cmdfm": "cmd르", "cmdfmf": "cmd를"])
+        switchedHost.key(" ", code: 49)
+        try await switchedHost.answer(["cmdfmf": "cmd를"])
+        try await word(switchedHost, "dkssud", "안녕")
+        switchedHost.key("\r", code: 36)
+        switchedRecorder.flush()
+        let parts = try switched.lines().map(\.event)
+        try require(parts.map(\.kind) == [.languageToggle, .word, .word] && parts[0].conversionID == parts[1].conversionID
+                    && parts[0].raw == "cmd" && parts[0].previous == "층" && parts[0].selected == "cmd"
+                    && parts[1].raw == "cmdfmf" && parts[1].selected == "cmd를" && parts[1].mode == .mixed && parts[1].source == "manual"
+                    && parts[1].separator == " " && parts[2].selected == "안녕" && parts[2].source != "manual",
+                    "A word switched part way was recorded as \(parts.map { "\($0.kind) \($0.raw ?? "") \($0.selected ?? "") \($0.source ?? "")" })")
 
         // Secure input, a terminal password prompt, an unconfirmed field and the off switch.
         for (name, prepare) in [("secure input", { secure = true }), ("terminal prompt", { prompt = true })] as [(String, () -> Void)] {
@@ -1419,6 +1455,235 @@ struct DirectInputQA {
         print("PASS a word typed before its field is known is composed only when the field shows exactly its letters")
     }
 
+    /// Letters that follow a word switched with right Command are read on their own; the switched part stays.
+    @MainActor static func switchedWordChecks() async throws {
+        let readings = ["cmdf": "cmdㄹ", "cmdfm": "cmd르", "cmdfmf": "cmd를", "cmds": "cmds", "gksgk": "한하",
+                        "dkssuda": "안녕ㅁ", "dkssudap": "안녕ap", "dkssudapp": "안녕app",
+                        "cmddl": "cmd이", "cmddlf": "cmd일", "cmdd": "cmdㅇ", "rk": "가"]
+        enum Route: CaseIterable { case direct, native, kakaoTalk, webTerminal, terminal, pane }
+        func opened(_ route: Route = .native, english: Bool = false) throws -> Harness {
+            let h = Harness(nativeMode: route != .direct)
+            h.focusChecks.hostBundleID = route == .kakaoTalk ? "com.kakao.KakaoTalkMac" : nil
+            h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: english, backfill: true)
+            let field = AXUIElementCreateApplication(h.pid)
+            switch route {
+            case .direct, .native: break
+            case .kakaoTalk: h.input.setNativeClientOwner(.kakaoTalk)
+            case .webTerminal, .terminal:
+                h.shellTypesSelectionKeys = true
+                h.input.updateRoute(nil, known: false)
+                h.input.updateRoute(.init(pid: h.pid, field: field, window: field,
+                                          commands: route == .terminal ? .controlCharacters : .backspaces), known: true)
+            case .pane:
+                h.focusChecks.keysGoToPaneProcess = true
+                h.ignoresSelectionKeys = true
+                h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
+            }
+            return h
+        }
+        var time: CGEventTimestamp = 1_000_000_000
+        /// An input client's text changes on the next turn of the main queue.
+        func tap(_ h: Harness) async throws {
+            time += 2_000_000_000
+            h.rightTap(time: time)
+            try await Task.sleep(for: .milliseconds(3))
+        }
+        func expect(_ h: Harness, _ text: String, _ step: String) throws {
+            try require(h.text == text && h.errors.isEmpty && h.input.enabled, "\(step): \(h.text) instead of \(text); \(h.errors)")
+        }
+        func delete(_ h: Harness, _ expected: [String]) throws {
+            for text in expected { h.key("\u{08}", code: 51); try expect(h, text, "Backspace") }
+        }
+
+        for route in Route.allCases {
+            let h = try opened(route)
+            func go(_ keys: String) async throws { for key in keys { h.type(String(key)); try await h.answer(readings) } }
+            h.type("cmd"); try expect(h, "층", "\(route) before the switch")
+            try await tap(h); try expect(h, "cmd", "\(route) switch")
+            try await tap(h); try expect(h, "층", "\(route) switch back")
+            try await tap(h); try expect(h, "cmd", "\(route) switch again")
+            try await go("fmf"); try expect(h, "cmd를", "\(route) after the switched word")
+            try await tap(h); try expect(h, "cmdfmf", "\(route) switch of the letters that followed")
+            try await tap(h); try expect(h, "cmd를", "\(route) switch of those letters back")
+            try delete(h, ["cmd르", "cmdㄹ", "cmd"])
+            try await tap(h); try expect(h, "층", "\(route) switch after the later letters were deleted")
+            try await tap(h); try expect(h, "cmd", "\(route) switch back after them")
+            try delete(h, ["cm"])
+            try await go("d"); try expect(h, "cmd", "\(route) a corrected letter of the switched part")
+            try await go("fmf"); try expect(h, "cmd를", "\(route) letters after the corrected part")
+            h.key(" ", code: 49); try await h.answer(readings); try expect(h, "cmd를 ", "\(route) Space")
+            try await tap(h); try expect(h, "cmdfmf ", "\(route) switch of the finished word")
+            try await tap(h); try expect(h, "cmd를 ", "\(route) switch of the finished word back")
+            h.type("rk"); try await h.answer(readings); try expect(h, "cmd를 가", "\(route) next word")
+            h.input.reset()
+        }
+        for route in Route.allCases {
+            let h = try opened(route, english: true)
+            func go(_ keys: String) async throws { for key in keys { h.type(String(key)); try await h.answer(readings) } }
+            h.type("dkssud"); try await tap(h); try expect(h, "안녕", "\(route) switch to Korean")
+            try await go("app"); try expect(h, "안녕app", "\(route) English after Korean")
+            try await tap(h); try expect(h, "안녕메ㅔ", "\(route) switch of the English that followed")
+            try await tap(h); try expect(h, "안녕app", "\(route) switch of it back")
+            try delete(h, ["안녕ap", "안녕a", "안녕"])
+            try await tap(h); try expect(h, "dkssud", "\(route) switch after the English was deleted")
+            try await tap(h); try expect(h, "안녕", "\(route) switch back after it")
+            try delete(h, ["안녀"])
+            try await go("dapp"); try expect(h, "안녕app", "\(route) letters after the corrected part")
+            h.key(" ", code: 49); try await h.answer(readings)
+            try await tap(h); try expect(h, "안녕메ㅔ ", "\(route) switch of the finished word")
+            try await tap(h); try expect(h, "안녕app ", "\(route) switch of the finished word back")
+            h.input.reset()
+        }
+        // Korean keys that cannot stand alone go on with the last syllable.
+        for (part, shown, rest, whole, switched) in [("gk", "하", "srmf", "한글", "하srmf"), ("gks", "한", "k", "하나", "한k"),
+                                                     ("dkssu", "안녀", "d", "안녕", "안녀d")] {
+            let h = try opened(english: true)
+            h.type(part); try await tap(h); try expect(h, shown, "switch to Korean")
+            for count in 1...rest.count {
+                h.type(String(rest.dropFirst(count - 1).prefix(1)))
+                let keys = part + rest.prefix(count)
+                try await h.answer([keys: try HangulComposer.compose(keys)])
+            }
+            try expect(h, whole, "Korean that goes on with the switched syllable")
+            try await tap(h); try expect(h, switched, "switch of the keys that followed")
+            try await tap(h); try expect(h, whole, "switch of those keys back")
+            h.input.reset()
+        }
+        for (part, shown, raw, start) in [("gk", "하", "gksrmf", 0), ("gks", "한", "gksk", 0), ("gk", "하", "gksk", 2),
+                                          ("dkssud", "안녕", "dkssudapp", 6), ("dkssud", "안녕", "dkssudcs", 6)] {
+            let fixed = [DirectSession.FixedPart(count: part.count, text: shown, koreanStart: 0)]
+            try require(try DirectSession.koreanStart(raw, fixed: fixed) == start, "\(raw) after \(shown) is composed from the wrong key")
+        }
+        do { // What follows is read with the switched part as its context: a correction saved after cmd applies.
+            var memory = CorrectionMemory()
+            try memory.record(raw: "fmf", before: "이번에 cmd", rejected: "를", preferred: "fmf", scope: .context)
+            let missing = URL(fileURLWithPath: "/nonexistent")
+            let runtime = DirectRuntime(client: LocalDecisionClient(runtime: .init(python: missing.path, worker: "", model: ""), personalURL: missing),
+                                        frequencies: try JSONDecoder().decode(WordFrequencies.self, from: Data("{\"english\":{},\"korean\":{}}".utf8)),
+                                        correctionsURL: missing, memory: memory)
+            let request = DirectSession.Snapshot(revision: 1, raw: "cmdfmf", before: "이번에 ", separator: " ",
+                                                 fixed: [.init(count: 3, text: "cmd", koreanStart: nil)])
+            guard case .boundary(let reading) = try await runtime.decide(request), reading.text == "cmdfmf" else {
+                throw DirectFailure(detail: "The letters after a switched part were read without it")
+            }
+        }
+        do { // Digits and punctuation are typed as they are, before and after the letters.
+            for (mark, code) in [("1", 18), (".", 47)] as [(String, CGKeyCode)] {
+                let h = try opened()
+                h.type("cmd"); try await tap(h); h.key(mark, code: code); try await h.answer(readings)
+                try expect(h, "cmd" + mark, "\(mark) after a switched word")
+                h.type("rk"); try await h.answer(readings); try expect(h, "cmd" + mark + "가", "a word after \(mark)")
+                h.input.reset()
+                let after = try opened()
+                after.type("cmd"); try await tap(after); after.type("fmf"); after.key(mark, code: code); try await after.answer(readings)
+                try expect(after, "cmd를" + mark, "\(mark) before the letters were decided")
+                after.input.reset()
+            }
+        }
+        do { // The letters stay English when they are read as English.
+            let h = try opened()
+            h.type("cmd"); try await tap(h); h.type("s"); try await h.answer(readings); try expect(h, "cmds", "English after English")
+            h.input.reset()
+        }
+        do { // Esc restores the keys; Option-Backspace and Return end the word.
+            let h = try opened()
+            h.type("cmd"); try await tap(h); h.type("fmf"); try await h.answer(readings)
+            h.key("", code: 53); try require(h.text.hasPrefix("cmdfmf"), "Esc after a switched word: \(h.text)")
+            for (text, code, flags) in [("\u{08}", 51, .maskAlternate), ("\r", 36, [])] as [(String, CGKeyCode, CGEventFlags)] {
+                let h = try opened()
+                h.type("cmd"); try await tap(h); h.type("fmf"); try await h.answer(readings)
+                let count = h.outputEventCount
+                h.key(text, code: code, flags: flags)
+                if code == 36 { try require(h.submitted == ["cmd를"], "Return changed the word: \(h.submitted)") }
+                h.text = ""
+                h.input.updateRoute(.init(pid: h.pid, field: AXUIElementCreateApplication(h.pid), window: AXUIElementCreateApplication(h.pid),
+                                          commands: .keyBindings), known: true)
+                try await tap(h); try require(h.text.isEmpty && h.outputEventCount == count, "Right Command reached a word that had ended")
+                h.type("rk"); try await h.answer(readings); try expect(h, "가", "the word after key \(code)")
+                h.input.reset()
+            }
+        }
+        do { // Two taps still offer and save readings of the word that is there.
+            let h = try opened()
+            h.type("cmd"); try await tap(h)
+            h.doubleRightTap(); try await h.waitForFeedback()
+            h.input.chooseFeedback(h.feedback.firstIndex(of: "cmd")!)
+            try await h.waitForWake(); h.flushWake()
+            for _ in 0..<100 where h.corrections.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+            try require(h.corrections.count == 1 && h.corrections[0].0.raw == "cmd" && h.corrections[0].1 == "cmd",
+                        "The saved correction is not the switched word")
+            h.type("fmf"); try await h.answer(readings); try expect(h, "cmd를", "letters after a chosen reading")
+            h.doubleRightTap(); try await h.waitForFeedback()
+            h.input.chooseFeedback(h.feedback.firstIndex(of: "cmdfmf")!)
+            try await h.waitForWake(); h.flushWake()
+            for _ in 0..<100 where h.corrections.count < 2 { try await Task.sleep(for: .milliseconds(2)) }
+            try require(h.text == "cmdfmf" && h.corrections[1].0.raw == "cmdfmf" && h.corrections[1].0.text == "cmd를" && h.errors.isEmpty,
+                        "A reading of the whole word was not chosen: \(h.text)")
+            try await tap(h); try expect(h, "cmd를", "switch back from the chosen reading")
+            h.input.reset()
+        }
+        do { // Letters that pass while the field is being checked start their own part too.
+            let h = try opened()
+            h.type("cmd"); try await tap(h)
+            h.input.beginRouteCheck()
+            h.type("fmf"); try expect(h, "cmdfmf", "letters during a route check")
+            let field = AXUIElementCreateApplication(h.pid)
+            h.input.updateRoute(.init(pid: h.pid, field: field, window: field, commands: .keyBindings), known: true)
+            try await h.answer(readings); try expect(h, "cmd를", "letters passed during a route check")
+            h.input.reset()
+        }
+        print("PASS letters after a word switched with right Command are read on their own; Backspace, a second switch, Space, Esc and saved readings keep both parts")
+    }
+
+    /// The installed model reads what follows a switched word. Invented words only.
+    @MainActor static func switchedWordModelChecks(_ runtime: DirectRuntime) async throws {
+        var failures: [String] = [], count = 0
+        func typed(_ part: String, english: Bool, _ rest: String, before: String) async throws -> String {
+            var session = DirectSession(), host = before
+            session.recordSeparator(before)
+            func decide() async throws {
+                let request = session.snapshot
+                switch try await runtime.decide(request) {
+                case .live(let reading): if let edit = session.accept(reading, for: request) { apply(edit, to: &host) }
+                case .boundary(let reading): if let edit = try session.finish(reading, for: request) { apply(edit, to: &host) }
+                }
+            }
+            session.setInitialLanguage(english ? .korean : .english)
+            for key in part { apply(try session.append(String(key)), to: &host) }
+            apply(try session.toggleLanguage()!, to: &host)
+            for key in rest { apply(try session.append(String(key)), to: &host); try await decide() }
+            host += " "
+            session.beginBoundary(" ")
+            try await decide()
+            return host
+        }
+        func expect(_ part: String, english: Bool, _ rest: String, _ text: String) async throws {
+            for before in ["", "이번에 ", "please "] {
+                count += 1
+                let result = try await typed(part, english: english, rest, before: before)
+                if result != before + text + " " { failures.append("\(before)\(text) became \(result)") }
+            }
+        }
+        for head in ["cmd", "app", "server", "PR", "API", "git"] {
+            for tail in ["를", "을", "는", "은", "로", "으로", "에서", "에", "가", "이", "도", "만", "의", "하고", "까지", "입니다"] {
+                try await expect(head, english: true, LayoutConversion.keys(for: tail), head + tail)
+            }
+        }
+        for (head, tail) in [("wha", "t"), ("hel", "lo"), ("server", "s"), ("git", "hub"), ("Sla", "ck"), ("bran", "ch"), ("key", "board")] {
+            try await expect(head, english: true, tail, head + tail)
+        }
+        for (head, tail) in [("안녕", "하세요"), ("한", "글"), ("서버", "에서"), ("오늘", "은")] {
+            try await expect(LayoutConversion.keys(for: head), english: false, LayoutConversion.keys(for: tail), head + tail)
+        }
+        for (keys, rest, text) in [("gk", "srmf", "한글"), ("gks", "k", "하나"), ("dkssud", "app", "안녕app"), ("tjqj", "test", "서버test"),
+                                   ("dhsmf", "commit", "오늘commit")] {
+            try await expect(keys, english: false, rest, text)
+        }
+        try require(failures.isEmpty, "\(failures.count) of \(count) words after a switched part: \(failures.joined(separator: "; "))")
+        print("PASS \(count) invented words that follow a part switched with right Command, with the installed model")
+    }
+
     @MainActor private static func routeChecksDuringTyping() async throws {
         for focusChanged in [false, true] {
             let h = Harness(nativeMode: true)
@@ -1476,6 +1741,7 @@ struct DirectInputQA {
         try await routeChecksDuringTyping()
         try await failedInspectionChecks()
         try await firstWordChecks()
+        try await switchedWordChecks()
         try await nativeBackspaceChecks()
         try await clientCommandDeleteChecks()
         try await clientOwnedDeliveryChecks()
@@ -2160,6 +2426,7 @@ struct DirectInputQA {
                                         memory: CorrectionMemory(), entities: settings)
         _ = try await runtime.client.prepare()
         try await chatJamoChecks(runtime)
+        try await switchedWordModelChecks(runtime)
         try await notionStandaloneCompoundBackspace(runtime)
         try await registeredEntityChecks(runtime, settings: settings)
         try await userEntityChecks(runtime, settings: settings, directory: directory,
