@@ -85,7 +85,8 @@ actor DirectRuntime {
                                                                         frequencies: frequencies) {
             return (.init(text: entity.text, probabilities: [entity.text: 1]), true, "name")
         }
-        let decision = try await client.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies)
+        let decision = try await client.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
+                                                isComplete: separator != nil)
         return (.init(text: decision.text, probabilities: decision.probabilities), false, "model")
     }
 
