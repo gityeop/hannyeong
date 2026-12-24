@@ -96,6 +96,7 @@ public final class TypingEngine {
             self?.input.clientOwnedPID = Self.clientOwner(for: app?.bundleIdentifier) != nil ? app?.processIdentifier : nil
         }) { [weak self] target, known, keyboardPIDs in
             self?.input.systemKeyboardPIDs = keyboardPIDs
+            self?.input.nonTextPID = self?.routeMonitor.nonTextPID
             self?.input.updateRoute(target, known: known)
         }
         routeMonitor.start()

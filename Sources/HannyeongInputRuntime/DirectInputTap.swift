@@ -31,6 +31,7 @@ final class DirectInputTap {
     private let selectPaneText: (DirectFocus, String, Int?) -> Int?
     /// Where the last edit in a System Settings pane field left the caret, until a key reaches the host.
     private var paneCaret: Int?
+    private let checkPassedWord: (DirectFocus, String) -> PassedWord.Check
     private let replaceNativeText: ((Int, String) throws -> Void)?
     private let resetNativeText: (NativeCaretReset) -> Void
     private let advanceNativeText: (Int) -> Void
@@ -58,6 +59,8 @@ final class DirectInputTap {
     private var routeChecking = false
     private var passthroughWord = false
     private var passthroughPID: Int64?
+    private var passedWord: PassedWord?
+    private var passedWordTask: Task<Void, Never>?
     private var functionKeysHeld: Set<Int64> = []
     private var session = DirectSession()
     private var focus: DirectFocus?
@@ -89,6 +92,9 @@ final class DirectInputTap {
     var learnSwitch: ((DirectSession.FeedbackTarget) -> Void)?
     private var switchedWord: SwitchedWord?
     var systemKeyboardPIDs: Set<Int64> = []
+    /// The process whose focused element was last found to take no text. Letters sent to it are its
+    /// own commands or lost, not the start of a word in a field that opens next.
+    var nonTextPID: pid_t?
     var openAIKeyboardPID: pid_t?
     var clientOwnedPID: pid_t? {
         didSet {
@@ -114,6 +120,7 @@ final class DirectInputTap {
          selectPaneText: @escaping (DirectFocus, String, Int?) -> Int? = {
              SettingsPane.select($1, expectedCaret: $2, in: $0.paneField)
          },
+         checkPassedWord: @escaping (DirectFocus, String) -> PassedWord.Check = { PassedWord.check($1, in: $0.paneField) },
          replaceNativeText: ((Int, String) throws -> Void)? = nil,
          resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
          advanceNativeText: @escaping (Int) -> Void = { _ in },
@@ -145,6 +152,7 @@ final class DirectInputTap {
         self.managesInputSource = managesInputSource
         self.replaceNativeSheet = replaceNativeSheet
         self.selectPaneText = selectPaneText
+        self.checkPassedWord = checkPassedWord
         self.replaceNativeText = replaceNativeText
         self.resetNativeText = resetNativeText
         self.advanceNativeText = advanceNativeText
@@ -169,6 +177,7 @@ final class DirectInputTap {
         let element = AXUIElementCreateApplication(getpid() + 1234)
         updateRoute(DirectFocus(pid: getpid() + 1234, field: element, window: element, commands: .keyBindings), known: true)
     }
+    var checksPassedWordForQA: Bool { passedWordTask != nil }
     func completeSingleTapForQA() { singleReady = true; try! wake() }
     #endif
 
@@ -301,6 +310,7 @@ final class DirectInputTap {
         paneCaret = nil
         passthroughWord = false
         passthroughPID = nil
+        leavePassedWord()
         openAIKeyboardIsElsewhere = false
         unclassifiedForeignWordPID = nil
         previewChanged("", "")
@@ -343,7 +353,8 @@ final class DirectInputTap {
         if switchedWord?.target.wordID != target.wordID { finishSwitchedWord() }
         guard recorder.allowed(hostApp) else { switchedWord = nil; return }
         let recorder = self.recorder, host = textRoute?.pid
-        switchedWord = SwitchedWord(first: switchedWord?.first ?? first, target: target, fieldConfirmed: switchedWord?.fieldConfirmed == true || fieldIsConfirmed,
+        switchedWord = SwitchedWord(first: switchedWord?.first ?? first, target: target, fixed: session.feedbackParts.fixed,
+            fieldConfirmed: switchedWord?.fieldConfirmed == true || fieldIsConfirmed,
             passwordPrompt: Task.detached(priority: .utility) { recorder.isPasswordPrompt(host: host) })
     }
 
@@ -351,13 +362,17 @@ final class DirectInputTap {
     private func finishSwitchedWord(escaped: Bool = false) {
         guard var word = switchedWord else { return }
         switchedWord = nil
-        if !session.raw.isEmpty, session.feedbackTarget?.wordID == word.target.wordID {
-            guard !escaped else { return }
+        if session.feedbackTarget?.wordID == word.target.wordID {
+            guard !escaped || session.raw.isEmpty else { return }
+            let parts = session.feedbackParts
+            // Without a decision the letters that followed may still be in the wrong language.
+            guard parts.fixed.isEmpty || !parts.isPending || lastDecided == session.snapshot else { return }
             word.target = session.feedbackTarget!
+            word.fixed = parts.fixed
             word.fieldConfirmed = word.fieldConfirmed || fieldIsConfirmed
         }
-        guard word.isFix, word.fieldConfirmed, recorder.allowed(hostApp), let learnSwitch else { return }
-        Task { if await !word.passwordPrompt.value { learnSwitch(word.target) } }
+        guard let fix = word.fix, word.fieldConfirmed, recorder.allowed(hostApp), let learnSwitch else { return }
+        Task { if await !word.passwordPrompt.value { learnSwitch(fix) } }
     }
 
     /// A change the user made to a word: what it was, who chose that, and what it became.
@@ -412,9 +427,14 @@ final class DirectInputTap {
             let foreignWord = unclassifiedForeignWordPID.flatMap { pid in
                 target?.acceptsKeyboardTarget(pid) == true ? pid : nil
             }
-            let preservePassedWord = foreignWord != nil || (!routeKnown && passthroughWord && target != nil)
-            let passedPID = foreignWord ?? passthroughPID
+            // Letters sent to the process of the field that is left, or while nothing took text, stay as typed.
+            var passed = passedWord
+            if let word = passed, (known && target == nil) || textRoute?.acceptsKeyboardTarget(word.pid) == true { passed = nil }
+            if passed != nil { passedWord = nil }
+            let preservePassedWord = foreignWord != nil || passed != nil || (!routeKnown && passthroughWord && target != nil)
+            let passedPID = foreignWord ?? passed?.pid ?? passthroughPID
             reset()
+            passedWord = passed
             if target?.usesOpenAIKeyboardRoute == true { session.setInitialLanguage(.korean) }
             passthroughWord = preservePassedWord
             if preservePassedWord { passthroughPID = passedPID }
@@ -424,8 +444,61 @@ final class DirectInputTap {
         routeChecking = false
         if enabled, known, target != nil {
             if ready != nil { do { try wake() } catch { stop(error) } }
+            else if passedWord != nil { checkPassedLetters() }
             else { requestDecision() }
         }
+    }
+
+    /// Remembers a letter the host is given before its field is known. It is never held back.
+    private func rememberPassedLetters(_ text: String, _ event: CGEvent) {
+        let pid = event.getIntegerValueField(.eventTargetUnixProcessID)
+        if passedWord?.pid != pid { leavePassedWord() }
+        guard pid > 0, functionKeysHeld.isEmpty, let event = event.copy() else { leavePassedWord(); return }
+        if passedWord == nil { passedWord = PassedWord(text, pid: pid, event: event) }
+        else { passedWord!.append(text, event: event) }
+        checkPassedLetters()
+    }
+
+    private func leavePassedWord() {
+        guard let word = passedWord else { return }
+        passedWord = nil
+        DiagnosticLog.shared.record("first-word", ["state": "left-as-typed", "reason": .code(word.status.code),
+                                                   "app": .app(pid_t(exactly: word.pid))])
+    }
+
+    /// Composes the passed letters once the confirmed field is seen to hold them. The field is read
+    /// on a worker, and the letters typed meanwhile start another read.
+    private func checkPassedLetters() {
+        guard enabled, passthroughWord, passedWordTask == nil, let word = passedWord,
+              let route = textRoute, !routeChecking, route.acceptsKeyboardTarget(word.pid) else { return }
+        // A terminal does not show its line as the field's text. Notion replaces text through its input client.
+        guard route.commands == .keyBindings, !usesNativeText else { passedWord!.status = .unsupportedField; return }
+        let check = checkPassedWord
+        passedWordTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let result = check(route, word.letters)
+            await MainActor.run {
+                self.passedWordTask = nil
+                guard let current = self.passedWord else { return }
+                guard current.pid == word.pid, current.letters == word.letters, !self.routeChecking,
+                      self.textRoute?.matches(route) == true else { self.checkPassedLetters(); return }
+                switch result {
+                case .failed(let failure): self.passedWord!.status = failure
+                case .found: self.composePassedWord(current)
+                }
+            }
+        }
+    }
+
+    private func composePassedWord(_ word: PassedWord) {
+        passedWord = nil
+        passthroughWord = false
+        passthroughPID = nil
+        routingEvent = word.event
+        session.recordPassedLetters(word.letters)
+        recorder.wordBegan(session.currentWordID, host: textRoute?.pid)
+        DiagnosticLog.shared.record("first-word", ["state": "composed", "app": .app(pid_t(exactly: word.pid))])
+        requestDecision()
     }
 
     /// Listen-only: see command openers even if an earlier shortcut handler consumes them.
@@ -684,9 +757,11 @@ final class DirectInputTap {
                         let text = try keyboard.text(event)
                         let continuesWord = modifiers.isEmpty && KeyboardInput.isWordKey(text)
                         unclassifiedForeignWordPID = continuesWord && targetPID > 0 ? targetPID : nil
+                        if continuesWord { rememberPassedLetters(text, event) } else { leavePassedWord() }
                     } catch {
                         failure(error)
                         unclassifiedForeignWordPID = nil
+                        leavePassedWord()
                     }
                 }
                 if type != .keyUp {
@@ -702,12 +777,18 @@ final class DirectInputTap {
             if type == .keyDown {
                 openAIKeyboardIsElsewhere = false
                 unclassifiedForeignWordPID = nil
+                if passedWord?.pid != targetPID { leavePassedWord() }
             }
         }
         if !nativeClientRoute, type == .keyDown, let route = textRoute, !route.acceptsKeyboardTarget(targetPID) {
             // A command panel may own the keyboard while AX still reports a text field behind it.
             updateRoute(nil, known: false)
             refreshRoute(.routeChanged)
+        }
+        if passthroughWord, let passedPID = passthroughPID, passedPID > 0, targetPID > 0, targetPID != passedPID {
+            passthroughWord = false
+            passthroughPID = nil
+            leavePassedWord()
         }
         if !nativeClientRoute, routeChecking, textRoute != nil, !passthroughWord {
             if type == .keyDown {
@@ -739,20 +820,20 @@ final class DirectInputTap {
             }
             return Unmanaged.passUnretained(event)
         }
-        if passthroughWord, let passedPID = passthroughPID, passedPID > 0, targetPID > 0, targetPID != passedPID {
-            passthroughWord = false
-            passthroughPID = nil
-        }
         if (!nativeClientRoute && (textRoute == nil || passthroughWord)) || !functionKeysHeld.isEmpty {
             cancelRightCommand()
             if type == .keyDown, modifiers.isEmpty {
                 do {
                     let text = try keyboard.text(event)
                     let letters = KeyboardInput.isWordKey(text)
-                    if !routeKnown, letters { passthroughWord = true; passthroughPID = targetPID }
-                    if !letters { passthroughWord = false; passthroughPID = nil }
+                    if letters, !routeKnown || passthroughWord || (textRoute == nil && nonTextPID.map(Int64.init) != targetPID) {
+                        passthroughWord = true
+                        passthroughPID = targetPID
+                        rememberPassedLetters(text, event)
+                    }
+                    if !letters { passthroughWord = false; passthroughPID = nil; leavePassedWord() }
                 } catch { stop(error) }
-            }
+            } else if type == .keyDown { leavePassedWord() }
             if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
                 reset()
                 refreshRoute(.routeChanged)
@@ -1253,6 +1334,7 @@ final class DirectInputTap {
                 // Letters may have followed the switch, so the word is taken as it ended.
                 switchedWord!.target = .init(revision: 0, raw: request.raw, before: request.before, text: result.text,
                                              separator: request.separator!, wordID: word.target.wordID)
+                switchedWord!.fixed = request.fixed
                 switchedWord!.fieldConfirmed = word.fieldConfirmed || fieldIsConfirmed
             }
         }
@@ -1277,7 +1359,7 @@ final class DirectInputTap {
         }
         #if !DIRECT_INPUT_QA
         let app = UsageStats.frontmostApp
-        UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil, app: app)
+        UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil && request.fixed.isEmpty, app: app)
         if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
             UsageStats.shared.record(.priorWordCorrection, app: app)
         }

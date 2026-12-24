@@ -18,6 +18,15 @@ struct DirectSession {
         var recent: DirectBackfill.State? = nil
         var manualText: String? = nil
         var backfillEnabled = true
+        var fixed: [FixedPart] = []
+    }
+    /// The start of a word that right Command switched before more letters followed. Its text stays,
+    /// and the letters after it are read on their own. A later part includes the earlier ones.
+    struct FixedPart: Equatable {
+        /// How many of the word's keys it holds.
+        let count: Int
+        let text: String
+        let koreanStart: Int?
     }
     struct Projection: Equatable {
         let text: String
@@ -30,6 +39,11 @@ struct DirectSession {
             }
             self.text = text
             koreanStart = text == raw ? nil : (candidate.splitIndex ?? 0)
+        }
+        /// A reading that keeps the switched parts of the word.
+        init(raw: String, fixed: [FixedPart], koreanStart: Int?) throws {
+            text = try DirectSession.text(raw, fixed: fixed, koreanStart: koreanStart)
+            self.koreanStart = koreanStart
         }
     }
     enum Decision: Equatable {
@@ -60,10 +74,13 @@ struct DirectSession {
     private var koreanStart: Int?
     private var manualCurrent = false
     private var learnedCurrent: Bool?
+    /// How many keys the word had when its language was last chosen by hand.
+    private var manualCount = 0
+    private var fixed: [FixedPart] = []
     private(set) var currentWordID = UUID()
     /// Changes with every reset: words that share it are each other's context.
     private(set) var contextID = UUID()
-    private var reverseCurrent: (text: String, koreanStart: Int?)?
+    private var reverseCurrent: (text: String, koreanStart: Int?, fixed: [FixedPart])?
     private(set) var preferredLanguage: DirectBackfill.Language = .english
     private var languageHistory: [DirectBackfill.Language] = []
 
@@ -90,6 +107,7 @@ struct DirectSession {
         var manualText: String?
         var alternate: String?
         let learned: Bool?
+        let fixed: [FixedPart]
         var displayed: String { text + separator }
     }
     private struct LastWord {
@@ -99,6 +117,7 @@ struct DirectSession {
         var separator: String
         let before: String
         var alternate: String?
+        let fixed: [FixedPart]
     }
     private var completed: [CompletedWord] = []
     private var lastWord: LastWord?
@@ -108,12 +127,19 @@ struct DirectSession {
     }
     var snapshot: Snapshot {
         if let word = completed.first {
-            return Snapshot(revision: word.revision, raw: word.raw, before: context, separator: word.separator, recent: recent, manualText: word.manualText, backfillEnabled: backfillEnabled)
+            return Snapshot(revision: word.revision, raw: word.raw, before: context, separator: word.separator, recent: recent, manualText: word.manualText, backfillEnabled: backfillEnabled, fixed: word.fixed)
         }
-        return Snapshot(revision: revision, raw: raw, before: context, recent: recent, backfillEnabled: backfillEnabled)
+        return Snapshot(revision: revision, raw: raw, before: context, recent: recent, backfillEnabled: backfillEnabled, fixed: fixed)
     }
     var hasDecision: Bool { !completed.isEmpty || (!raw.isEmpty && !manualCurrent) }
 
+    /// The parts of `feedbackTarget` that right Command switched before more letters followed, and whether
+    /// its text still waits for a decision on those letters.
+    var feedbackParts: (fixed: [FixedPart], isPending: Bool) {
+        if !raw.isEmpty { return (fixed, !manualCurrent) }
+        if let word = completed.last { return (word.fixed, word.manualText == nil) }
+        return (lastWord?.fixed ?? [], false)
+    }
     var feedbackTarget: FeedbackTarget? {
         if !raw.isEmpty {
             return .init(revision: revision, raw: raw,
@@ -135,9 +161,12 @@ struct DirectSession {
         revision += 1
         recent = nil
         if !raw.isEmpty {
-            reverseCurrent = (displayed, koreanStart)
+            reverseCurrent = (displayed, koreanStart, fixed)
             koreanStart = projection.koreanStart
+            fixed = []
+            learnedCurrent = nil
             manualCurrent = true
+            manualCount = raw.count
             return replace(with: projection.text)
         }
         if !completed.isEmpty {
@@ -166,8 +195,8 @@ struct DirectSession {
 
     /// Words the host shows that no boundary decision will finish once the context is left.
     var unfinishedWords: [(id: UUID, raw: String, text: String, separator: String, manual: Bool, learned: Bool?)] {
-        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil, $0.learned) } +
-            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent, learnedCurrent)])
+        completed.map { ($0.id, $0.raw, $0.text, $0.separator, $0.manualText != nil || !$0.fixed.isEmpty, $0.learned) } +
+            (raw.isEmpty ? [] : [(currentWordID, raw, displayed, "", manualCurrent || !fixed.isEmpty, learnedCurrent)])
     }
 
     /// The separator has already reached the host. Only analysis records wait, never keys.
@@ -175,13 +204,21 @@ struct DirectSession {
         precondition(!raw.isEmpty)
         revision += 1
         completed.append(CompletedWord(id: currentWordID, revision: revision, raw: raw, text: displayed, separator: separator,
-                                      manualText: manualCurrent ? displayed : nil, alternate: reverseCurrent?.text, learned: learnedCurrent))
+                                      manualText: manualCurrent ? displayed : nil, alternate: reverseCurrent?.text, learned: learnedCurrent, fixed: fixed))
         learnedCurrent = nil
         raw = ""
         displayed = ""
         koreanStart = nil
         manualCurrent = false
+        fixed = []
         reverseCurrent = nil
+    }
+
+    /// The letters after a switched word start a part of their own.
+    private mutating func fixSwitchedPart() {
+        guard manualCurrent, raw.count >= manualCount else { return }
+        fixed.append(.init(count: raw.count, text: displayed, koreanStart: koreanStart))
+        manualCurrent = false
     }
 
     mutating func append(_ letters: String) throws -> Edit {
@@ -195,8 +232,13 @@ struct DirectSession {
         }
         reverseCurrent = nil
         learnedCurrent = nil
+        let switched = manualCurrent && raw.count >= manualCount
+        fixSwitchedPart()
         raw += letters
         revision += 1
+        if switched {
+            koreanStart = koreanStart != nil || preferredLanguage == .korean ? try Self.koreanStart(raw, fixed: fixed) : nil
+        }
         return try project()
     }
 
@@ -206,6 +248,13 @@ struct DirectSession {
         learnedCurrent = nil
         reverseCurrent = nil
         revision += 1
+        if let part = fixed.last, raw.count <= part.count {
+            // Nothing follows the switched part any more, so it is the word again.
+            fixed.removeLast()
+            koreanStart = part.koreanStart
+            manualCurrent = true
+            manualCount = part.count
+        }
         if raw.isEmpty { koreanStart = nil }
         return try project()
     }
@@ -219,6 +268,10 @@ struct DirectSession {
         }
         reverseCurrent = nil
         learnedCurrent = nil
+        if manualCurrent, raw.count >= manualCount {
+            fixSwitchedPart()
+            koreanStart = nil
+        }
         raw += letters
         displayed += letters
         revision += 1
@@ -231,24 +284,25 @@ struct DirectSession {
         return replace(with: projection.text)
     }
 
-    mutating func restoreRaw() -> Edit { koreanStart = nil; revision += 1; return replace(with: raw) }
+    mutating func restoreRaw() -> Edit { koreanStart = nil; fixed = []; learnedCurrent = nil; revision += 1; return replace(with: raw) }
 
     mutating func toggleLanguage() throws -> Edit? {
         revision += 1
         if !raw.isEmpty {
-            let previous = (text: displayed, koreanStart: koreanStart)
-            let text = try reverseCurrent?.text ?? (displayed == raw ? HangulComposer.compose(raw) : raw)
-            koreanStart = reverseCurrent?.koreanStart ?? (text == raw ? nil : 0)
-            // An English reverse projection has nil as its valid Korean start.
-            if text == raw { koreanStart = nil }
+            let previous = (text: displayed, koreanStart: koreanStart, fixed: fixed)
+            if let reverseCurrent { (_, koreanStart, fixed) = reverseCurrent }
+            else { koreanStart = try Self.otherKoreanStart(displayed, raw: raw, fixed: fixed) }
+            let text = try reverseCurrent?.text ?? Self.text(raw, fixed: fixed, koreanStart: koreanStart)
             reverseCurrent = previous
+            learnedCurrent = nil
             manualCurrent = true
+            manualCount = raw.count
             return replace(with: text)
         }
         if !completed.isEmpty {
             let index = completed.count - 1
             let previous = completed[index].text
-            let text = try completed[index].alternate ?? (previous == completed[index].raw ? HangulComposer.compose(completed[index].raw) : completed[index].raw)
+            let text = try completed[index].alternate ?? Self.otherText(previous, raw: completed[index].raw, fixed: completed[index].fixed)
             completed[index].text = text
             completed[index].manualText = text
             completed[index].alternate = previous
@@ -257,7 +311,7 @@ struct DirectSession {
         }
         guard var word = lastWord else { return nil }
         let previous = word.text
-        word.text = try word.alternate ?? (word.text == word.raw ? HangulComposer.compose(word.raw) : word.raw)
+        word.text = try word.alternate ?? Self.otherText(word.text, raw: word.raw, fixed: word.fixed)
         word.alternate = previous
         lastWord = word
         context = String((word.before + word.text + word.separator).suffix(120))
@@ -282,7 +336,8 @@ struct DirectSession {
         let edit = Self.difference(from: before, to: prefix + word.separator + suffix)
         completed.removeFirst()
         lastWord = LastWord(id: word.id, raw: word.raw, text: result.text, separator: word.separator,
-                            before: String(context.dropLast(result.text.count + word.separator.count)), alternate: word.alternate)
+                            before: String(context.dropLast(result.text.count + word.separator.count)), alternate: word.alternate,
+                            fixed: word.fixed)
         recent = result.next
         observe(result.confirmedLanguage)
         return edit
@@ -312,6 +367,7 @@ struct DirectSession {
         context = ""
         koreanStart = nil
         manualCurrent = false
+        fixed = []
         reverseCurrent = nil
         completed.removeAll()
         lastWord = nil
@@ -320,11 +376,39 @@ struct DirectSession {
     }
 
     private mutating func project() throws -> Edit {
-        let text: String
-        if let start = koreanStart {
-            text = String(raw.prefix(start)) + (try HangulComposer.compose(String(raw.dropFirst(start))))
-        } else { text = raw }
-        return replace(with: text)
+        replace(with: try Self.text(raw, fixed: fixed, koreanStart: koreanStart))
+    }
+
+    /// The word with its keys composed from `koreanStart`, after the switched part. A start inside
+    /// that part lets the letters after it continue its last syllable.
+    static func text(_ raw: String, fixed: [FixedPart], koreanStart: Int?) throws -> String {
+        if let part = fixed.last {
+            if let koreanStart, koreanStart < part.count {
+                return try text(raw, fixed: fixed.dropLast(), koreanStart: koreanStart)
+            }
+            return part.text + (try text(String(raw.dropFirst(part.count)), fixed: [], koreanStart: koreanStart.map { $0 - part.count }))
+        }
+        guard let koreanStart else { return raw }
+        return String(raw.prefix(koreanStart)) + (try HangulComposer.compose(String(raw.dropFirst(koreanStart))))
+    }
+
+    /// Where the word's last part begins as Korean. After a switched part in Korean, letters that cannot
+    /// stand alone go on with its last syllable: 하 and `srmf` make 한글, not 하ㄴ글.
+    static func koreanStart(_ raw: String, fixed: [FixedPart]) throws -> Int {
+        guard let part = fixed.last else { return 0 }
+        guard let start = part.koreanStart else { return part.count }
+        let joined = try text(raw, fixed: fixed, koreanStart: start)
+        let jamo = joined.dropLast().contains { $0.unicodeScalars.contains { (0x3131...0x3163).contains($0.value) } }
+        return try jamo || joined == text(raw, fixed: fixed, koreanStart: part.count) ? part.count : start
+    }
+
+    private static func otherKoreanStart(_ shown: String, raw: String, fixed: [FixedPart]) throws -> Int? {
+        try shown == text(raw, fixed: fixed, koreanStart: nil) ? koreanStart(raw, fixed: fixed) : nil
+    }
+
+    /// The word with its last part in the other language.
+    private static func otherText(_ shown: String, raw: String, fixed: [FixedPart]) throws -> String {
+        try text(raw, fixed: fixed, koreanStart: otherKoreanStart(shown, raw: raw, fixed: fixed))
     }
 
     private mutating func replace(with text: String) -> Edit {

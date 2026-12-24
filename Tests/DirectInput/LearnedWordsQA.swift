@@ -61,6 +61,64 @@ struct LearnedWordsQA {
             await received?.value
         }
 
+        /// One field and one store with everything on: a first word typed before its field is known, a switch,
+        /// a particle after it, acronyms, and the switched part learned after two times.
+        func combined() async throws {
+            let words = try LearnedWordStore(url: personal.appendingPathComponent("combined.json"), modelID: modelID, defaults: defaults)
+            let runtime = DirectRuntime(client: release.client, frequencies: frequencies,
+                                        correctionsURL: personal.appendingPathComponent("none.json"), memory: CorrectionMemory(), learned: words)
+            for (time, first) in [(1, "눈"), (2, "눈"), (3, "sns")] {
+                let h = Harness(runtime: runtime)
+                h.input.enableForQA()
+                h.input.recorder = TrainingDataRecorder(directory: personal.appendingPathComponent("record"), defaults: defaults,
+                                                        isSecure: { false }, passwordPrompt: { _ in false })
+                var received: Task<Void, Never>?
+                h.input.learnSwitch = { word in received = Task { await runtime.learn(raw: word.raw, before: word.before, text: word.text) } }
+                func shows(_ text: String, _ step: String) async throws {
+                    for _ in 0..<400 where h.text != text || h.wakeCount > 0 { h.flushWake(); try await Task.sleep(for: .milliseconds(5)) }
+                    // Long enough for a wrong later decision to arrive.
+                    for _ in 0..<10 { h.flushWake(); try await Task.sleep(for: .milliseconds(5)) }
+                    try require(h.text == text && h.errors.isEmpty, "Combined, time \(time), \(step): \(h.text) instead of \(text) \(h.errors)")
+                }
+                func field(_ pid: pid_t) -> DirectFocus {
+                    let element = AXUIElementCreateApplication(pid)
+                    return DirectFocus(pid: pid, field: element, window: element, commands: .keyBindings)
+                }
+                h.input.updateRoute(field(getpid() + 4321), known: true)
+                h.type("sns")
+                try require(h.text == "sns" && h.outputEventCount == 0, "A letter was held before its field was known")
+                h.input.updateRoute(field(h.pid), known: true)
+                try await h.settlePassedWord()
+                try await shows(first, "the first word")
+                if first != "sns" { h.rightTap(); try await shows("sns", "the switch") }
+                else { h.key(" "); h.type("sns"); try await shows("sns sns", "the word learned"); h.rightTap(); try await shows("sns 눈", "switched back")
+                       h.rightTap(time: 9_000_000_000); try await shows("sns sns", "pressed twice"); h.key("\r", code: 36); break }
+                for key in "fmf" { h.type(String(key)); try await Task.sleep(for: .milliseconds(40)); h.flushWake() }
+                try await shows("sns를", "the particle")
+                h.key(" "); h.type("vpn"); h.type("dmf"); h.key(" ")
+                try await shows("sns를 vpn을 ", "an acronym after it")
+                await received?.value
+                try require(words.entries.map(\.raw) == ["sns"] && words.entries.map(\.count) == [time], "Time \(time) was counted as \(words.entries.map(\.count))")
+                h.key("\r", code: 36)
+            }
+            // What follows a switched part is read by the model, not by a learned word, even one that wins in any context.
+            let always = try LearnedWordStore(url: personal.appendingPathComponent("always.json"), modelID: modelID, defaults: defaults)
+            for _ in 0..<2 { try always.record(raw: "sns", towardEnglish: true, gap: 50) }
+            let leaning = DirectRuntime(client: release.client, frequencies: frequencies,
+                                        correctionsURL: personal.appendingPathComponent("none.json"), memory: CorrectionMemory(), learned: always)
+            try require(try await read("sns", "산에 하얗게 쌓인 ", leaning).text == "sns", "The word meant to win in any context does not")
+            for before in ["", "이번에 "] {
+                let request = DirectSession.Snapshot(revision: 1, raw: "gksrmfsns", before: before, separator: " ",
+                                                     fixed: [.init(count: 6, text: "한글", koreanStart: 0)])
+                guard case .boundary(let learned) = try await leaning.decide(request), case .boundary(let plain) = try await release.decide(request) else {
+                    throw DirectFailure(detail: "No boundary decision")
+                }
+                try require(learned.text == plain.text && plain.text == "한글눈" && learned.basis?.learned == nil, "A learned word was applied after a switched part: \(learned.text)")
+            }
+            try require(words.entries.map(\.count) == [2], "Typing a learned word, or pressing twice, changed the count")
+            print("PASS four features together: first word before its field, switch, particle, acronym, and the switched part learned")
+        }
+
         // `sns` 눈 and `sus` 년 are Korean today with nothing before them.
         try await expect("sns", "", "눈", learned: nil, "Before any switch")
         try await fix("sns", presses: 2)
@@ -113,6 +171,7 @@ struct LearnedWordsQA {
         await runtime.learn(raw: "sns", before: "", text: "눈")
         try require(store.entries.map(\.count) == [1], "A switch back did not undo one: \(store.entries.map(\.count))")
         try await expect("sns", "", "눈", learned: false, "Half a tilt")
+        try await combined()
         print("PASS learned words QA: two switches flip the word, context wins, a double press and a saved correction are left alone, "
             + "off switch, another model, no store in a release")
     }
