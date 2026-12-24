@@ -34,6 +34,12 @@ private final class FocusChecks: @unchecked Sendable {
         set { lock.lock(); defer { lock.unlock() }; routeError = newValue }
     }
     var captureCount: Int { lock.lock(); defer { lock.unlock() }; return captures }
+    private var element: pid_t = 0
+    /// Moves the focus to another field of the same app.
+    var fieldOffset: pid_t {
+        get { lock.lock(); defer { lock.unlock() }; return element }
+        set { lock.lock(); defer { lock.unlock() }; element = newValue }
+    }
     var textEligible: Bool {
         get { lock.lock(); defer { lock.unlock() }; return isText }
         set { lock.lock(); defer { lock.unlock() }; isText = newValue }
@@ -58,7 +64,7 @@ private final class FocusChecks: @unchecked Sendable {
         }
         guard text else { return nil }
         if failed { throw DirectFocus.RouteError(detail: "QA AX communication failure") }
-        let element = AXUIElementCreateApplication(pid)
+        let element = AXUIElementCreateApplication(pid + fieldOffset)
         var focus = DirectFocus(pid: usesRemoteSheet || keysGoToPaneProcess ? pid + 1 : pid, field: element,
                                 window: hasWindow ? element : nil, commands: .keyBindings)
         focus.hostBundleID = hostBundleID
@@ -1215,8 +1221,11 @@ struct DirectInputQA {
     /// An app that is busy after each key can fail to answer accessibility in the middle of a word,
     /// also while its panel's input client activates late. The field stays the same, so the word must too.
     @MainActor static func busyFieldChecks() async throws {
-        let korean = ["d": "ㅇ", "dk": "아", "dks": "안", "dkss": "안ㄴ", "dkssu": "안녀", "dkssud": "안녕"]
+        let korean = ["d": "ㅇ", "dk": "아", "dks": "안", "dkss": "안ㄴ", "dkssu": "안녀", "dkssud": "안녕",
+                      "s": "ㄴ", "ss": "ㄴㄴ", "ssdl": "ㄴㄴ이", "cmd": "층", "cmdf": "cmdㄹ", "cmdfm": "cmd르", "cmdfmf": "cmd를"]
         let words = [(raw: "calendar", expected: "calendar", first: "ㅊ", passed: "ㅊalendar"),
+                     (raw: "ssd", expected: "ssd", first: "ㄴ", passed: "ㄴsd"),
+                     (raw: "ssdl", expected: "ㄴㄴ이", first: "ㄴ", passed: "ㄴsdl"),
                      (raw: "dkssud", expected: "안녕", first: "ㅇ", passed: "ㅇkssud")]
         /// What the route monitor reads after the first letters. `field` is the field being typed in.
         enum Found { case field, otherField, passwordField, menu }
@@ -1343,10 +1352,24 @@ struct DirectInputQA {
                         try await Task.sleep(for: .milliseconds(20))
                     }
                     h.type(String(word.raw.dropFirst()))
-                    try require(h.text == word.passed, "The rest of the word was not passed as typed: \(h.text)")
+                    // Without a failure the reread can end before or after these letters; only the word at the end is fixed.
+                    try require(failures == 0 || h.text == word.passed, "The rest of the word was not passed as typed: \(h.text)")
                     try await finish(panel, word.expected)
                 }))
             }
+        }
+        for word in words { // The immediate reread ends before the next letter: the letters are composed as they come.
+            cases.append(("over an app that owns its keys, the reread ends first", {
+                let panel = try await Panel(native: true), h = panel.h
+                h.input.clientOwnedPID = getpid() + 4321
+                h.observerTargetPID = 0
+                let reads = panel.route.reads
+                try await panel.failDecision(after: String(word.raw.prefix(1)))
+                try await panel.waitForRead(reads + 1)
+                try await Task.sleep(for: .milliseconds(100))
+                h.type(String(word.raw.dropFirst()))
+                try await finish(panel, word.expected)
+            }))
         }
         for word in words { // The field did change: nothing typed so far is edited.
             for found in [Found.otherField, .passwordField, .menu] {
@@ -1367,6 +1390,41 @@ struct DirectInputQA {
                 }))
             }
         }
+        // A switched word keeps its switched part, and the letters after it are still read as Korean.
+        var switched: [(name: String, run: @MainActor () async throws -> Void)] = []
+        for end in [Found.field, .otherField, .passwordField] {
+            for letter in 0...3 {
+                for busyReads in [0, 1] {
+                    switched.append(("a switched word, busy after \(letter) more letters, \(busyReads) route reads fail, then \(end)", {
+                        let panel = try await Panel(native: true), h = panel.h
+                        for key in "cmd" { h.type(String(key)); try await h.answer(korean) }
+                        h.rightTap()
+                        try require(h.text == "cmd", "The word was not switched: \(h.text)")
+                        let rest = "fmf".map(String.init), reads = panel.route.reads
+                        for key in rest.prefix(max(0, letter - 1)) { h.type(key); try await h.answer(korean) }
+                        panel.route.next(end, failures: busyReads)
+                        if end == .otherField { h.focusChecks.fieldOffset = 77 }
+                        if end == .passwordField { h.focusChecks.textEligible = false }
+                        if letter == 0 { panel.monitor.refresh(.inputClientChanged) } else { try await panel.failDecision(after: rest[letter - 1]) }
+                        for key in rest.dropFirst(letter) { h.type(key) }
+                        if end == .field {
+                            for _ in 0..<300 where h.text != "cmd를" { try await h.answer(korean); try await Task.sleep(for: .milliseconds(5)) }
+                            // The local composition can be right before the last letter was decided.
+                            for _ in 0..<60 { try await h.answer(korean); try await Task.sleep(for: .milliseconds(5)) }
+                            h.key("\r", code: 36)
+                            try require(h.submitted == ["cmd를"], "submitted \(h.submitted)")
+                        } else {
+                            try await panel.waitForRead(reads + 1 + busyReads)
+                            try await h.answer(korean)
+                            try await Task.sleep(for: .milliseconds(40))
+                            try require(h.text.hasPrefix("cmd"), "The switched part was edited: \(h.text)")
+                        }
+                        try require(h.errors.isEmpty && h.input.enabled, "\(h.errors)")
+                        panel.close()
+                    }))
+                }
+            }
+        }
         cases.append(("an app that never answers a decision", {
             let panel = try await Panel(native: true), h = panel.h
             h.focusChecks.failsAX = true
@@ -1378,16 +1436,19 @@ struct DirectInputQA {
                         "The field was read \(h.focusChecks.captureCount) times for one letter")
             panel.close()
         }))
-        // Each case has its own field and mostly waits, so they run together.
-        let failures = await withTaskGroup(of: String?.self) { group in
-            for (name, run) in cases {
-                group.addTask { @MainActor in
-                    do { try await run(); return nil } catch { return "\(name): \((error as? DirectFailure)?.detail ?? "\(error)")" }
+        // Each case has its own field and mostly waits, so a group runs together.
+        @MainActor func failures(in cases: [(name: String, run: @MainActor () async throws -> Void)]) async -> [String] {
+            await withTaskGroup(of: String?.self) { group in
+                for (name, run) in cases {
+                    group.addTask { @MainActor in
+                        do { try await run(); return nil } catch { return "\(name): \((error as? DirectFailure)?.detail ?? "\(error)")" }
+                    }
                 }
+                return await group.reduce(into: [String]()) { if let failure = $1 { $0.append(failure) } }
             }
-            return await group.reduce(into: [String]()) { if let failure = $1 { $0.append(failure) } }
         }
-        try require(failures.isEmpty, "\(failures.count) of \(cases.count) busy-field cases failed:\n" + failures.sorted().joined(separator: "\n"))
+        let failed = await failures(in: cases) + failures(in: switched)
+        try require(failed.isEmpty, "\(failed.count) of \(cases.count + switched.count) busy-field cases failed:\n" + failed.sorted().joined(separator: "\n"))
         print("PASS a word stays whole when its app is too busy to answer: failed decision reads, failed rechecks, a late input client; changed fields, password fields and menus stay untouched")
     }
 
