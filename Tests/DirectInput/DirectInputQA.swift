@@ -180,6 +180,8 @@ private final class Harness {
     /// The field shows a typed letter only after it has been read this many times.
     var passedWordReadsUntilShown = 0
     var passedWordChecks = 0
+    /// The field shows a typed letter only after this many whole checks have given up.
+    var passedWordChecksUntilShown = 0
     private nonisolated func onMain<T>(_ read: @MainActor () -> T) -> T {
         DispatchQueue.main.sync { MainActor.assumeIsolated(read) }
     }
@@ -188,6 +190,7 @@ private final class Harness {
         return PassedWord.check(letters, in: .init(selection: { [self] in
             onMain {
                 if passedWordField == .unreadable { return nil }
+                if passedWordChecks <= passedWordChecksUntilShown { return NSRange(location: 0, length: 0) }
                 if passedWordReadsUntilShown > 0 { passedWordReadsUntilShown -= 1; return NSRange(location: 0, length: 0) }
                 return passedWordField == .selected ? NSRange(location: text.utf16.count, length: 3)
                     : NSRange(location: text.utf16.count, length: 0)
@@ -1462,13 +1465,16 @@ struct DirectInputQA {
             try require(h.text == "나무", "A field that shows its text late kept the English letters: \(h.text)")
             h.input.reset()
         }
-        do { // A busy host shows them after a whole check has given up, and no key follows.
+        // A busy host shows them after whole checks have given up, and no key follows. The third check is the last.
+        for (hidden, expected) in [(2, "나무"), (3, "skan")] {
             let h = opened()
-            h.passedWordReadsUntilShown = 15
+            h.passedWordChecksUntilShown = hidden
+            h.input.updateRoute(nil, known: false)
             h.type("skan")
             h.input.updateRoute(field(h), known: true)
             try await finish(h)
-            try require(h.text == "나무" && h.passedWordChecks > 1, "A busy field kept the English letters: \(h.text)")
+            try require(h.text == expected && h.passedWordChecks == 3,
+                        "A field that hid the letters for \(hidden) checks showed \(h.text) after \(h.passedWordChecks)")
             h.input.reset()
         }
         do { // Only the passed letters are replaced: the same letters before them are not.
