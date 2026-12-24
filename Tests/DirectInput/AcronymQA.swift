@@ -24,6 +24,10 @@ struct AcronymQA {
         스네이크 게임 기록 새로 노래 네이버 우유 유리 층수 이름 아이 으뜸 모습 비밀번호 프로그램 스크린 컴퓨터 메뉴 체크 테스트 세상 시작 \
         위치 의미 뉴스 휴일 요즘 여름 겨울 얘기 왜요 괜찮아 싫어 읽다 앉다 값 닭 삶 흙 뭐해 어디야 집 밥 물 책 눈 는 층 유 이 으 두
         """.split(separator: " ").map(String.init)
+    /// Acronyms that begin with chat shorthand: `ssd` is ㄴㄴ, then ㅇ.
+    static let waiting = ["bbc", "bbq", "cctv", "ddr", "fda", "mmorpg", "mms", "rce", "rtc", "rtsp", "rtt", "rtx", "sse", "ssd", "ssr", "ssrf",
+                          "tdd", "ttf", "tts", "wwdc"]
+    static let joined = ["ㄴㄴ이거", "ㄴㄴ아니", "ㄴㄴㅇㅇ", "ㄴㄴ그거", "ㄴㄴ다시", "ㅇㅇ그래", "ㅇㅇ가자", "ㅠㅠ배고파", "ㅠㅠ추워", "ㅡㅡ나참", "ㅅㅅ나이스"]
     /// Whole syllables stay whatever the model says, which is Korean today.
     static let syllables = ["db", "sms", "cmd", "dns", "vm", "tls", "fps", "gb", "dm", "xml", "rl", "en"]
 
@@ -53,6 +57,15 @@ struct AcronymQA {
                                             personalDirectory: personal, memory: CorrectionMemory())
             _ = try await runtime.client.prepare()
             var groups: [(name: String, total: Int, failures: [String])] = []
+            /// Every word is shown in English from its last key on, so Return, Tab or a click leaves it so.
+            func shown(_ name: String, _ cases: [(before: String, keys: String, expected: String)]) async throws {
+                var failures: [String] = []
+                for item in cases {
+                    let live = try await type(item.keys, before: item.before, runtime: runtime, sameAsModel: false).live
+                    if live != item.expected { failures.append("\(item.before)\(item.keys) shows \(live)") }
+                }
+                groups.append((name, cases.count, failures))
+            }
             func group(_ name: String, _ cases: [(before: String, keys: String, expected: String?)], sameAsModel: Bool = false) async throws {
                 var failures: [String] = []
                 for item in cases {
@@ -64,6 +77,16 @@ struct AcronymQA {
             }
             let contexts = ["", "오늘은 ", "서버에 접속하려면 "]
             try await group("acronyms", acronyms.flatMap { word in contexts.map { ($0, word, word) } })
+            try await shown("acronyms before Space", (acronyms + waiting).flatMap { word in contexts.map { ($0, word, word) } })
+            // The acronym that passes by on the way changes nothing that stays.
+            try await shown("chat shorthand with a word after it", try joined.flatMap { word in
+                let keys = LayoutConversion.keys(for: word)
+                return try contexts.prefix(1).map { ($0, keys, try HangulComposer.compose(keys)) }
+            })
+            try await group("chat shorthand with a word after it, at Space", try joined.map { word in
+                let keys = LayoutConversion.keys(for: word)
+                return ("", keys, try HangulComposer.compose(keys))
+            }, sameAsModel: true)
             try await group("capitals", acronyms.flatMap { word in contexts.prefix(2).map { ($0, word.uppercased(), word.uppercased()) } })
             try await group("with a particle", acronyms.prefix(24).flatMap { word in
                 particles.flatMap { tail in contexts.prefix(2).map { ($0, word + LayoutConversion.keys(for: tail), word + tail) } }
@@ -99,8 +122,8 @@ struct AcronymQA {
 
     /// The host text after `keys` and a space. `changes` lists live readings that differ from the model's own.
     @MainActor static func type(_ keys: String, before: String, runtime: DirectRuntime,
-                                sameAsModel: Bool) async throws -> (text: String, changes: [String]) {
-        var session = DirectSession(), host = before, changes: [String] = []
+                                sameAsModel: Bool) async throws -> (text: String, live: String, changes: [String]) {
+        var session = DirectSession(), host = before, changes: [String] = [], live = ""
         session.recordSeparator(before)
         func boundary(_ separator: String) async throws {
             host += separator
@@ -117,16 +140,18 @@ struct AcronymQA {
             guard case .live(let shown) = try await runtime.decide(request),
                   let edit = session.accept(shown, for: request) else { throw DirectFailure(detail: "No live decision") }
             apply(edit, to: &host)
-            if sameAsModel {
+            live = String(host.dropFirst(before.count))
+            // The keys are an acronym right now, on the way to something else.
+            if sameAsModel, !(shown.text == request.raw && (acronyms + waiting).contains(request.raw)) {
                 let candidates = try CandidateBuilder.candidates(for: request.raw, includeSplits: true)
                 let model = try await runtime.client.decide(raw: request.raw, before: request.before, candidates: candidates).predicted
                 if ShiftedDoubleConsonant.keys(for: request.raw, before: request.before) == request.raw,
                    !"QWERT".contains(request.raw.first!), shown.text != model { changes.append("\(model) became \(shown.text)") }
             }
         }
-        if session.raw.isEmpty { return (String(host.dropFirst(before.count)), changes) }
+        if session.raw.isEmpty { return (String(host.dropFirst(before.count)), live, changes) }
         try await boundary(" ")
-        return (String(host.dropFirst(before.count).dropLast()), changes)
+        return (String(host.dropFirst(before.count).dropLast()), live, changes)
     }
 
     /// The word after `part` was typed in the other language, switched to `shown`, and `rest` and a space followed.
