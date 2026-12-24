@@ -79,6 +79,14 @@ public enum AcronymReading {
         return nil
     }
 
+    /// How many keys the acronym that begins `raw` has, or 0.
+    public static func length(in raw: String, candidates: [Candidate]) -> Int {
+        guard let korean = candidates.first(where: { $0.splitIndex == nil && $0.text != raw })?.text,
+              let acronym = candidate(raw: raw, predicted: korean, candidates: candidates, isComplete: true)
+                ?? candidate(raw: raw, predicted: korean, candidates: candidates, isComplete: false) else { return 0 }
+        return acronym.splitIndex ?? raw.count
+    }
+
     private static func startsWithChatShorthand(_ korean: String) -> Bool {
         chatShorthand.contains { korean.hasPrefix($0) }
     }

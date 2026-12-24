@@ -27,6 +27,23 @@ struct AcronymQA {
     /// Whole syllables stay whatever the model says, which is Korean today.
     static let syllables = ["db", "sms", "cmd", "dns", "vm", "tls", "fps", "gb", "dm", "xml", "rl", "en"]
 
+    /// What right Command made of the first letters, the keys that followed, and the word.
+    static let afterSwitch: [(part: String, shown: String, rest: String, text: String)] = {
+        let after = ["vpn", "ssd", "sdk", "css", "txt"].flatMap { word in
+            [("한글", word, word), ("한글", word + LayoutConversion.keys(for: "을"), word + "을")].map { shown, rest, text in
+                (LayoutConversion.keys(for: shown), shown, rest, shown + text)
+            }
+        }
+        // Switched halfway through the acronym.
+        let inside = [("vp", "n"), ("ss", "h"), ("sd", "k"), ("ht", "ml"), ("cs", "s")].flatMap { part, rest in
+            ["", "을", "로", "입니다"].map { (part, part, rest + LayoutConversion.keys(for: $0), part + rest + $0) }
+        }
+        let shorthand = ["ㅋㅋ", "ㅎㅎ", "ㅇㅇ"].map { ("dkssud", "안녕", LayoutConversion.keys(for: $0), "안녕" + $0) }
+        // Keys that go on with the switched syllable are Korean, though `ddl` alone is an acronym.
+        let joined = [("rhdi", "고야", "ddl", "고양이"), ("gk", "하", "srmf", "한글")]
+        return after + inside + shorthand + joined + [("cmd", "cmd", LayoutConversion.keys(for: "를"), "cmd를")]
+    }()
+
     @MainActor static func main() async {
         do {
             let personal = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -63,6 +80,15 @@ struct AcronymQA {
             try await group("Korean words", korean.flatMap { word in contexts.prefix(2).map { ($0, LayoutConversion.keys(for: word), word) } },
                             sameAsModel: true)
             try await group("whole-syllable acronyms", try syllables.map { ("", $0, try HangulComposer.compose($0)) }, sameAsModel: true)
+            var switched: [String] = [], switchedCount = 0
+            for (part, shown, rest, text) in afterSwitch {
+                for before in contexts.prefix(2) {
+                    switchedCount += 1
+                    let result = try await self.switched(part, to: shown, then: rest, before: before, runtime: runtime)
+                    if result != text { switched.append("\(before)\(shown)+\(rest)→\(result)") }
+                }
+            }
+            groups.append(("after a switched part", switchedCount, switched))
             for group in groups {
                 print("\(group.failures.isEmpty ? "PASS" : "FAIL") \(group.name): \(group.total - group.failures.count)/\(group.total)"
                     + (group.failures.isEmpty ? "" : "  " + group.failures.prefix(60).joined(separator: ", ")))
@@ -101,6 +127,31 @@ struct AcronymQA {
         if session.raw.isEmpty { return (String(host.dropFirst(before.count)), changes) }
         try await boundary(" ")
         return (String(host.dropFirst(before.count).dropLast()), changes)
+    }
+
+    /// The word after `part` was typed in the other language, switched to `shown`, and `rest` and a space followed.
+    @MainActor static func switched(_ part: String, to shown: String, then rest: String, before: String,
+                                    runtime: DirectRuntime) async throws -> String {
+        var session = DirectSession(), host = before
+        session.recordSeparator(before)
+        session.setInitialLanguage(part == shown ? .korean : .english)
+        for key in part { apply(try session.append(String(key)), to: &host) }
+        apply(try session.toggleLanguage()!, to: &host)
+        guard host == before + shown else { throw DirectFailure(detail: "\(part) was switched to \(host), not \(shown)") }
+        for key in rest {
+            apply(try session.append(String(key)), to: &host)
+            let request = session.snapshot
+            guard case .live(let reading) = try await runtime.decide(request),
+                  let edit = session.accept(reading, for: request) else { throw DirectFailure(detail: "No live decision") }
+            apply(edit, to: &host)
+        }
+        host += " "
+        session.beginBoundary(" ")
+        let request = session.snapshot
+        guard case .boundary(let reading) = try await runtime.decide(request),
+              let edit = try session.finish(reading, for: request) else { throw DirectFailure(detail: "No boundary decision") }
+        apply(edit, to: &host)
+        return String(host.dropFirst(before.count).dropLast())
     }
 
     static func apply(_ edit: DirectSession.Edit, to host: inout String) {

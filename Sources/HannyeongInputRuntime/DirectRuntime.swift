@@ -86,12 +86,13 @@ actor DirectRuntime {
         }
         let korean = try DirectSession.koreanStart(raw, fixed: request.fixed)
         if korean < part.count { return try projection(korean) }
-        if part.text == raw.prefix(part.count), frequencies.english[raw.lowercased()] != nil {
-            // `what` after `wha`: the whole word says more than its last letters.
-            let candidates = try CandidateBuilder.candidates(for: raw, includeSplits: true)
-            let scores = try await client.reading(raw: raw, before: request.before, candidates: candidates,
-                                                  frequencies: frequencies).probabilities
-            let best = candidates.filter { ($0.splitIndex ?? 0) >= part.count }
+        let whole = try CandidateBuilder.candidates(for: raw, includeSplits: true)
+        if part.text == raw.prefix(part.count),
+           frequencies.english[raw.lowercased()] != nil || AcronymReading.length(in: raw, candidates: whole) > part.count {
+            // `what` after `wha`, `ssh로` after `ss`: the whole word says more than its last letters.
+            let scores = try await client.reading(raw: raw, before: request.before, candidates: whole, frequencies: frequencies,
+                                                  isComplete: request.separator != nil).probabilities
+            let best = whole.filter { ($0.splitIndex ?? 0) >= part.count }
                 .max { scores[$0.text, default: 0] < scores[$1.text, default: 0] }
             guard let best, scores[best.text, default: 0] > scores[raw, default: 0] else { return try projection(nil) }
             return try projection(best.splitIndex)
