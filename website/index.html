@@ -10,9 +10,9 @@
   <meta name="color-scheme" content="light dark">
   <script>try { const theme = localStorage.getItem('hannyeong.theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch (e) {}</script>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap">
-  <link rel="stylesheet" href="./styles.css?v=toys-20261228b">
-  <script type="importmap">{ "imports": { "./toys/toys.js": "./toys/toys.js?v=toys-20261228b", "./toys/scenes.js": "./toys/scenes.js?v=toys-20261228b", "./toys/gl.js": "./toys/gl.js?v=toys-20261228b", "./toys/shapes.js": "./toys/shapes.js?v=toys-20261228b", "./toys/characters.js": "./toys/characters.js?v=toys-20261228b", "./toys/physics.js": "./toys/physics.js?v=toys-20261228b", "./toys/math.js": "./toys/math.js?v=toys-20261228b" } }</script>
-  <script type="module" src="./main.js?v=toys-20261228b"></script>
+  <link rel="stylesheet" href="./styles.css?v=toys-20261228c">
+  <script type="importmap">{ "imports": { "./toys/toys.js": "./toys/toys.js?v=toys-20261228c", "./toys/scenes.js": "./toys/scenes.js?v=toys-20261228c", "./toys/gl.js": "./toys/gl.js?v=toys-20261228c", "./toys/shapes.js": "./toys/shapes.js?v=toys-20261228c", "./toys/characters.js": "./toys/characters.js?v=toys-20261228c", "./toys/physics.js": "./toys/physics.js?v=toys-20261228c", "./toys/math.js": "./toys/math.js?v=toys-20261228c" } }</script>
+  <script type="module" src="./main.js?v=toys-20261228c"></script>
   <script type="module" src="./analytics.js?v=20261020-consent"></script>
 </head>
 <body>
@@ -65,7 +65,7 @@
     </section>
 
     <section id="compare" aria-labelledby="h-compare">
-      <div class="statement col"><h2 id="h-compare">규칙 대신,<br>문맥을 읽는 모델.</h2><p>사전에 없는 말도 문맥으로 판단합니다.</p></div>
+      <div class="statement col"><h2 id="h-compare">규칙 대신,<br>문맥을 읽는 모델.</h2></div>
       <button class="toy toy-train" type="button" aria-label="ㅎ 캐릭터가 문맥을 읽는 낱말 기차 움직이기"><canvas data-toy="context"></canvas></button>
       <table class="col">
         <thead><tr><td></td><th scope="col">한녕</th><th scope="col">다른 자동 전환 입력기</th></tr></thead>
@@ -80,43 +80,29 @@
     <section id="input-features" aria-labelledby="h-input-features">
       <div class="live-main wide">
         <button class="toy" type="button" aria-label="스스로 움직이는 한·영 스위치. 누르면 다음 예문을 칩니다."><canvas data-toy="switch"></canvas></button>
-        <div class="statement"><h2 id="h-input-features">입력 중 자동&nbsp;판별.</h2><p>치는 동안 글자마다 한글인지 영어인지 실시간으로 판별해, 그&nbsp;자리에서 바꿉니다.</p></div>
+        <div class="statement"><h2 id="h-input-features">치는 동안 한글과&nbsp;영어를 실시간으로 판별해요.</h2></div>
       </div>
       <div class="live-demo wide" data-live-demo role="img" aria-label="입력 예시: ‘오늘 design 봐줘’에서 d, e를 치면 ‘ㅇㄷ’으로 보이다가 s를 치는 순간 ‘des’로 바뀝니다.">
         <p class="live-line"><span data-words></span><span data-caret></span></p>
         <p class="live-keys"><span>누른 키</span><span data-keys></span></p>
       </div>
-      <div class="live-more wide">
-        <figure class="settings-window" role="img" aria-label="한녕 설정의 일반 화면. 입력 중 자동 판별과 앞 단어 자동 교정이 켜져 있고, 자동 판별이 켜져 있는 동안 입력 중 기본 표시, 앱별 설정, 반대 언어 미리보기, 미리보기 크기는 흐리게 꺼져 있습니다.">
-          <div class="settings-tabs" aria-hidden="true"><span class="selected">일반</span><span>저장된 교정</span><span>통계</span><span>정보</span></div>
-          <div class="settings-pane" aria-hidden="true">
-            <strong>일반</strong>
-            <div class="settings-card">
-              <div class="setting"><span>입력 중 자동 판별<small>타이핑하는 동안 한영을 자동으로 판별합니다.</small></span><i class="switch"></i></div>
-              <div class="setting is-off"><span>입력 중 기본 표시</span><span class="segments"><b>한글</b><span>영어</span></span><span class="setting-button">앱별 설정…</span></div>
-              <div class="setting is-off"><span>반대 언어 미리보기</span><i class="switch"></i></div>
-              <div class="setting is-off"><span>미리보기 크기</span><span class="segments"><span>작게</span><b>보통</b><span>크게</span></span></div>
-              <div class="setting"><span>앞 단어 자동 교정</span><i class="switch"></i></div>
-            </div>
-          </div>
-        </figure>
-        <div class="live-notes">
-          <h3>처음부터 켜져 있습니다.</h3>
-          <p>설정의 일반에서 끌 수 있습니다. 끄면 단어를 마칠 때 판별하고, 아래 설정을 쓸 수 있습니다.</p>
+      <div class="live-options col">
+        <div>
+          <h3>이런 옵션도 있어요</h3>
+          <p>자동 판별을 끄면 쓸 수 있어요.</p>
           <dl>
-            <div><dt>앱별 기본 표시</dt><dd>입력 중인 글자를 한글·영어 중 무엇으로 볼지 앱마다 고릅니다.</dd></div>
-            <div><dt>반대 언어 미리보기</dt><dd>지금 치는 단어가 반대 언어로는 어떻게 보이는지 커서 위에 보여 줍니다.</dd></div>
+            <div><dt>앱별 기본 표시</dt><dd>앱마다 한글로 볼지 영어로 볼지 골라요.</dd></div>
+            <div><dt>반대 언어 미리보기</dt><dd>반대 언어로는 어떻게 보이는지 커서 위에 보여 줘요.</dd></div>
           </dl>
-          <video class="alternate-preview-video" autoplay muted loop playsinline controls preload="metadata" poster="./assets/alternate-preview-poster.jpg" width="1920" height="1078" aria-label="메모 앱에서 타이핑하며 반대 언어를 커서 위에서 확인하는 한녕 실제 사용 영상"><source src="./assets/alternate-preview.mp4" type="video/mp4"></video>
         </div>
+        <video class="alternate-preview-video" autoplay muted loop playsinline controls preload="metadata" poster="./assets/alternate-preview-poster.jpg" width="1920" height="1078" aria-label="메모 앱에서 타이핑하며 반대 언어를 커서 위에서 확인하는 한녕 실제 사용 영상"><source src="./assets/alternate-preview.mp4" type="video/mp4"></video>
       </div>
     </section>
 
     <section class="band on-lime privacy" id="privacy" aria-labelledby="h-privacy">
       <div class="wide privacy-grid">
         <button class="toy " type="button" aria-label="ㅎ 캐릭터가 앉아 있는 Mac 건드려 보기"><canvas data-toy="laptop"></canvas></button>
-        <div><div class="statement"><h2 id="h-privacy">입력 내용은 이 Mac 밖으로 나가지 않습니다.</h2><p>판별은 앱 안의 로컬 모델이 이 Mac에서만 합니다.</p></div>
-        <p class="small-print">입력 내용은 전송하지 않습니다. 업데이트 확인과 다운로드에만 네트워크를 사용합니다. 교정 기억은 로컬에 저장하며, 사용 데이터는 수집하지 않습니다.</p></div>
+        <div class="statement"><h2 id="h-privacy">입력 내용은 이 Mac 밖으로 나가지 않습니다.</h2><p>판별은 앱 안의 로컬 모델이 이 Mac에서만 합니다.</p></div>
       </div>
     </section>
 
