@@ -71,7 +71,7 @@ export class Hero {
 
 /* ---------- shared stage for single objects ---------- */
 class Prop {
-  constructor(toy) { this.toy = toy; this.t = 0; this.ry = new Spring(0, 60, 10); this.rx = new Spring(0, 60, 10); this.pop = new Spring(0, 260, 12); this.on = false; }
+  constructor(toy) { this.toy = toy; this.t = 0; this.ry = new Spring(0, 60, 10); this.rx = new Spring(0, 60, 10); this.pop = new Spring(0, 260, 12); }
   resize(w, h) { this.aspect = w / h; }
   click() { this.pop.v += 5; }
   // Turn with the page, lean towards the pointer.
@@ -88,7 +88,7 @@ export class Flip extends Prop { // one lime command key
   }
 }
 export class Popup extends Prop { // two taps, two candidates spring out
-  constructor(toy) { super(toy); this.a = new Spring(0, 190, 13); this.b = new Spring(0, 150, 13); }
+  constructor(toy) { super(toy); this.a = new Spring(1, 190, 13); this.b = new Spring(1, 150, 13); } // starts open, so the off-screen first frame prepares the cards too
   update(dt, list, env) {
     const m = this.turn(dt, env, .3, .4).ry(.36), s = this.toy.signal || {}, press = (s.depression || 0) / 8 * 1 + this.pop.x * .3; this.a.to = this.b.to = s.shown ? 1 : 0; this.a.step(dt); this.b.step(dt);
     list.push({ mesh: once('plateS', () => slab(9.4, 9.4, 1, 1.9, .32)), m: m.clone().t(0, .5, 0).rx(-Math.PI / 2), mat: LOOK.lime });
@@ -110,27 +110,17 @@ export class Context extends Prop { // a word train; ㅎ reads what comes before
     });
     const ox = -total / 2 + 5.4 + gap + 4.7, vy = this.v; if (this.y > 0 || this.v > 0) { this.v -= 36 * dt; this.y += this.v * dt; if (this.y < 0) { this.w.kick(clamp(-this.v * .3, 0, 4)); this.y = this.v = 0; } } this.w.step(dt, 0, (this.v - vy) / Math.max(dt, .004));
     const side = Math.sin(this.t * .9) > 0 ? 1 : -1; this.char.draw(list, m.clone().t(ox, 3.8 + this.y, 0), { ...this.w.pose([side * .3, -.3], dt), s: .92, yaw: side * .28 }, LOOK);
-    return this.view([0, 4.7, 0], 34, 0, .2, 19, { fit: .43 });
+    return this.view([0, 4.3, 0], 34.6, 0, .2, 19, { fit: .43 });
   }
 }
-export class Switch extends Prop { // pick what shows while typing
+export class Switch extends Prop { // nobody touches it: it follows the word being typed
   constructor(toy) { super(toy); this.x = new Spring(-1, 210, 17); }
-  click() { this.on = !this.on; this.x.to = this.on ? 1 : -1; this.toy.emit(this.on ? 'en' : 'ko'); }
   update(dt, list, env) {
-    this.x.step(dt); const m = new Mat().t(0, 4.6 + .16 * Math.sin(this.t * 1.7), 0).mul(this.turn(dt, env, .3, .5)).ry(.38).rx(-.34).rz(-this.x.x * .05), x = this.x.x * 3.35;
+    this.x.to = this.toy.signal === 'en' ? 1 : -1; this.x.step(dt); const m = new Mat().t(0, 4.6 + .16 * Math.sin(this.t * 1.7), 0).mul(this.turn(dt, env, .3, .5)).ry(.38).rx(-.34).rz(-this.x.x * .05), x = this.x.x * 3.35;
     list.push({ mesh: once('sbase', () => slab(14.6, 7.9, 2.6, 3.9, .8, 14)), m, mat: LOOK.ink });
     list.push({ mesh: once('strack', () => slab(13, 6.3, .5, 3.1, .2, 14)), m: m.clone().t(0, 0, 1.3), mat: LOOK.screen, ink: [.42, .42, .42], text: { axis: 2, w: 13, h: 6.3, lines: [['한', .42, .243, .5], ['A', .46, .757, .5]] } });
     list.push({ mesh: once('sknob', () => slab(5.9, 5.9, 3, 2.94, .75, 14)), m: m.clone().t(x, 0, 2.7).rz(-this.x.v * .02), mat: this.x.x > 0 ? LOOK.white : LOOK.lime, text: { axis: 2, w: 4.6, h: 4.6, lines: [[this.x.x > 0 ? 'A' : '한', .72, .5, .52]] } });
-    return this.view([0, 4.5, 0], 45, 0, .16, 12);
-  }
-}
-export class Coin extends Prop { // the other language is on the other side
-  constructor(toy) { super(toy); this.f = new Spring(0, 34, 6); }
-  click() { this.f.to += Math.PI; this.f.v += 6; }
-  update(dt, list, env) {
-    this.f.step(dt); this.turn(dt, env, 0, .4); const spin = this.f.x + smooth(env.scroll * 1.9 - .45) * Math.PI * 2 + Math.max(0, Math.sin(this.t * .5)) ** 8 * .5, m = new Mat().t(0, 4.95 + Math.abs(Math.sin(this.f.x)) * 1.4, 0).rx(this.rx.x - .05).ry(spin + this.ry.x - .5), half = once('coin', () => slab(9.4, 9.4, 1.15, 4.69, .36, 18)), rim = once('coinrim', () => slab(7.7, 7.7, .5, 3.84, .16, 18));
-    [[0, 'lime', 'white', '한'], [Math.PI, 'ink', 'ink', 'A']].forEach(([a, c, , s]) => { const q = m.clone().ry(a); list.push({ mesh: half, m: q.clone().t(0, 0, .56), mat: LOOK[c] }); list.push({ mesh: rim, m: q.clone().t(0, 0, 1.08), mat: LOOK[c], ink: c === 'ink' ? PAPER : undefined, text: { axis: 2, w: 6.4, h: 6.4, lines: [[s, .8, .5, .53]] } }); });
-    return this.view([0, 4.6, 0], 42, 0, .16, 11);
+    return this.view([0, 4.4, 0], 37, 0, .16, 12, { fit: .75 });
   }
 }
 export class Laptop extends Prop { // ㅎ stays inside this Mac
@@ -143,7 +133,7 @@ export class Laptop extends Prop { // ㅎ stays inside this Mac
     list.push({ mesh: once('spacebar', () => slab(4, .74, .2, .17, .07, 3)), m: m.clone().t(0, 1.03, -.16).rx(-Math.PI / 2), mat: LOOK.ink, shadow: false });
     const lid = m.clone().t(0, .75, -D / 2 + .25).rx(Math.PI / 2 - this.lid.x); list.push({ mesh: once('lid', () => slab(W, 9.8, .5, 1.1, .2)), m: lid.clone().t(0, 4.9, 0), mat: LOOK.white }, { mesh: once('glass', () => slab(14.2, 9, .3, .75, .06)), m: lid.clone().t(0, 4.95, .2), mat: LOOK.screen });
     this.char.draw(list, m.clone().t(0, 1.1 + this.y, .9), { ...this.w.pose([env.nx * .4, env.ny * -.25], dt), s: .98, yaw: .26 + env.nx * .3 }, LOOK);
-    return this.view([0, 4.6, 0], 57, 0, .3, 14);
+    return this.view([.5, 4.6, 0], 62, 0, .3, 14);
   }
 }
 export class Box extends Prop { // the package; ㄴ pops out

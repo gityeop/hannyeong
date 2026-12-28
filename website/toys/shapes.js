@@ -1,6 +1,8 @@
 // Geometry for every object on the page. Meshes are plain { pos, nrm, idx } arrays; no 3D library.
 import { lerp } from './math.js';
 
+export const len = (x, y, z = 0) => Math.sqrt(x * x + y * y + z * z); // Math.hypot is several times slower
+
 export function computeNormals(g) {
   const { pos, idx } = g, n = g.nrm || (g.nrm = new Float32Array(pos.length)); n.fill(0);
   for (let i = 0; i < idx.length; i += 3) {
@@ -56,33 +58,35 @@ export function slab(w, h, d, r, bev, seg = 8) {
 
 // Surface nets over a distance function, then Newton steps onto the surface.
 export function nets(sdf, [x0, y0, z0], [nx, ny, nz], h) {
-  const grad = (x, y, z) => { const e = .004, g = [sdf(x + e, y, z) - sdf(x - e, y, z), sdf(x, y + e, z) - sdf(x, y - e, z), sdf(x, y, z + e) - sdf(x, y, z - e)], l = Math.hypot(...g) || 1; return g.map((v) => v / l); };
-  const V = new Float32Array((nx + 1) * (ny + 1) * (nz + 1)), id = (i, j, k) => i + (nx + 1) * (j + (ny + 1) * k), cell = (i, j, k) => i + nx * (j + ny * k);
-  for (let k = 0; k <= nz; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) V[id(i, j, k)] = sdf(x0 + i * h, y0 + j * h, z0 + k * h);
-  const vm = new Map(), pos = [], idx = [], c = new Float32Array(8);
+  const X = nx + 1, Y = ny + 1, V = new Float32Array(X * Y * (nz + 1)), vm = new Int32Array(nx * ny * nz).fill(-1), pos = [], idx = [], e = .004;
+  for (let k = 0, q = 0; k <= nz; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) V[q++] = sdf(x0 + i * h, y0 + j * h, z0 + k * h);
+  const corner = [0, 1, 2, 3, 4, 5, 6, 7].map((m) => (m & 1) + X * ((m >> 1 & 1) + Y * (m >> 2)));
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    let s = 0; for (let m = 0; m < 8; m++) { c[m] = V[id(i + (m & 1), j + (m >> 1 & 1), k + (m >> 2))]; if (c[m] < 0) s++; }
-    if (s === 0 || s === 8) continue; let p = [0, 0, 0], n = 0;
-    for (let a = 0; a < 8; a++) for (const b of [1, 2, 4]) if (!(a & b) && (c[a] < 0) !== (c[a | b] < 0)) { const u = c[a] / (c[a] - c[a | b]); p[0] += (a & 1) + (b === 1 ? u : 0); p[1] += (a >> 1 & 1) + (b === 2 ? u : 0); p[2] += (a >> 2) + (b === 4 ? u : 0); n++; }
-    p = [x0 + (i + p[0] / n) * h, y0 + (j + p[1] / n) * h, z0 + (k + p[2] / n) * h];
-    for (let q = 0; q < 3; q++) { const d = sdf(...p), g = grad(...p); p = p.map((v, r) => v - g[r] * d); }
-    vm.set(cell(i, j, k), pos.length / 3); pos.push(...p);
+    const v = i + X * (j + Y * k); let s = 0; for (let m = 0; m < 8; m++) if (V[v + corner[m]] < 0) s++;
+    if (s === 0 || s === 8) continue; let x = 0, y = 0, z = 0, n = 0;
+    for (let a = 0; a < 8; a++) for (let b = 1; b < 8; b *= 2) {
+      if (a & b) continue; const ca = V[v + corner[a]], cb = V[v + corner[a | b]]; if ((ca < 0) === (cb < 0)) continue;
+      const u = ca / (ca - cb); x += (a & 1) + (b === 1 ? u : 0); y += (a >> 1 & 1) + (b === 2 ? u : 0); z += (a >> 2) + (b === 4 ? u : 0); n++;
+    }
+    x = x0 + (i + x / n) * h; y = y0 + (j + y / n) * h; z = z0 + (k + z / n) * h;
+    for (let q = 0; q < 3; q++) { const d = sdf(x, y, z), gx = sdf(x + e, y, z) - sdf(x - e, y, z), gy = sdf(x, y + e, z) - sdf(x, y - e, z), gz = sdf(x, y, z + e) - sdf(x, y, z - e), l = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1; x -= gx / l * d; y -= gy / l * d; z -= gz / l * d; }
+    vm[i + nx * (j + ny * k)] = pos.length / 3; pos.push(x, y, z);
   }
-  const quads = [[1, 0, 0, [[0, -1, -1], [0, 0, -1], [0, 0, 0], [0, -1, 0]]], [0, 1, 0, [[-1, 0, -1], [-1, 0, 0], [0, 0, 0], [0, 0, -1]]], [0, 0, 1, [[-1, -1, 0], [0, -1, 0], [0, 0, 0], [-1, 0, 0]]]];
+  // Each sign change along a grid edge becomes a quad between the four cells around it.
+  const C = [1, nx, nx * ny], around = [[1, 2], [2, 0], [0, 1]].map(([p, q]) => [-C[p] - C[q], -C[q], 0, -C[p]]);
   for (let k = 1; k < nz; k++) for (let j = 1; j < ny; j++) for (let i = 1; i < nx; i++) {
-    const v0 = V[id(i, j, k)];
-    for (const [a, b, e, q] of quads) {
-      const v1 = V[id(i + a, j + b, k + e)]; if ((v0 < 0) === (v1 < 0)) continue;
-      const f = q.map((o) => vm.get(cell(i + o[0], j + o[1], k + o[2]))); if (f.some((x) => x === undefined)) continue;
-      if (v0 < 0) idx.push(f[0], f[1], f[2], f[0], f[2], f[3]); else idx.push(f[0], f[2], f[1], f[0], f[3], f[2]);
+    const v = i + X * (j + Y * k), c = i + nx * (j + ny * k), inside = V[v] < 0;
+    for (let a = 0; a < 3; a++) {
+      if (inside === V[v + [1, X, X * Y][a]] < 0) continue; const [p, q, r, s] = around[a].map((o) => vm[c + o]); if (p < 0 || q < 0 || r < 0 || s < 0) continue;
+      if (inside) idx.push(p, q, r, p, r, s); else idx.push(p, r, q, p, s, r);
     }
   }
   return orient(pos, idx);
 }
 // An inflated heart, 2 units wide before scaling.
 export function heart() {
-  const d2 = (x, y) => { x = Math.abs(x); if (y + x > 1) return Math.hypot(x - .25, y - .75) - Math.SQRT2 / 4; const m = .5 * Math.max(x + y, 0); return Math.sqrt(Math.min(x * x + (y - 1) ** 2, (x - m) ** 2 + (y - m) ** 2)) * Math.sign(x - y); };
-  const r = .3, f = (x, y, z) => Math.hypot(Math.max(d2(x, y) + r * .8, 0), z) - r;
+  const d2 = (x, y) => { x = Math.abs(x); if (y + x > 1) return len(x - .25, y - .75) - Math.SQRT2 / 4; const m = .5 * Math.max(x + y, 0); return Math.sqrt(Math.min(x * x + (y - 1) ** 2, (x - m) ** 2 + (y - m) ** 2)) * Math.sign(x - y); };
+  const r = .3, f = (x, y, z) => len(Math.max(d2(x, y) + r * .8, 0), z) - r;
   return nets(f, [-.95, -.35, -.42], [54, 48, 24], .0355);
 }
 
