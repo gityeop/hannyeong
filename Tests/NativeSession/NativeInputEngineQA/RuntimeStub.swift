@@ -27,7 +27,7 @@ public struct DirectFailure: Error {
         self.failure = failure
     }
 
-    public static func native(client: Int, frequencies: Int, correctionsURL: URL, memory: Int,
+    public static func native(client: Int, frequencies: Int, correctionsURL: URL, memory: Int, learnedWords: Int? = nil,
                               replaceNativeSheet: @escaping (String, String) throws -> Void,
                               replaceNativeText: @escaping (Int, String) throws -> Void,
                               resetNativeText: @escaping (NativeCaretReset) -> Void,

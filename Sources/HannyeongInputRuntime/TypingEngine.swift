@@ -35,14 +35,15 @@ public final class TypingEngine {
     }
 
     public static func native(client: LocalDecisionClient, frequencies: WordFrequencies,
-                              correctionsURL: URL, memory: CorrectionMemory,
+                              correctionsURL: URL, memory: CorrectionMemory, learnedWords: LearnedWordStore? = nil,
                               replaceNativeSheet: ((String, String) throws -> Void)? = nil,
                               replaceNativeText: ((Int, String) throws -> Void)? = nil,
                               resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
                               advanceNativeText: @escaping (Int) -> Void = { _ in },
                               convertSelection: @escaping () -> Bool? = { nil },
                               failure: @escaping (Error) -> Void) throws -> TypingEngine {
-        try TypingEngine(runtime: DirectRuntime(client: client, frequencies: frequencies, correctionsURL: correctionsURL, memory: memory),
+        try TypingEngine(runtime: DirectRuntime(client: client, frequencies: frequencies, correctionsURL: correctionsURL, memory: memory,
+                                                learned: learnedWords),
                          sourceID: "com.yeop.inputmethod.Hannyeong", native: true, changed: { _ in }, failure: failure,
                          replaceNativeSheet: replaceNativeSheet, replaceNativeText: replaceNativeText,
                          resetNativeText: resetNativeText, advanceNativeText: advanceNativeText,
@@ -85,6 +86,9 @@ public final class TypingEngine {
             initialOpenAIRoute: { [weak self] pid in try self?.routeMonitor?.initialOpenAIRoute(for: pid) },
             invalidateRoute: { [weak self] in self?.routeMonitor?.invalidate() },
             refreshRoute: { [weak self] reason in self?.routeMonitor?.refresh(reason) })
+        if runtime.learnsSwitches {
+            input.learnSwitch = { word in Task { await runtime.learn(raw: word.raw, before: word.before, text: word.text) } }
+        }
         routeMonitor = InputRouteMonitor(sourceID: sourceID, checking: { [weak self] in self?.input.beginRouteCheck() },
                                          foregroundChanged: { [weak self] app in
             guard native else { return }

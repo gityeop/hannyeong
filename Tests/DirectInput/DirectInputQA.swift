@@ -553,6 +553,8 @@ struct DirectInputQA {
                 try await acronymDisplayChecks()
                 try await typingRecordChecks()
                 try typingRecordFileChecks()
+                try await learnedWordChecks()
+                try await learnedWordStoreChecks()
                 try await nativeBackspaceChecks()
                 try await clientCommandDeleteChecks()
                 try await clientOwnedDeliveryChecks()
@@ -712,6 +714,242 @@ struct DirectInputQA {
                     "Recording stopped after a diagnostic build was updated to a release")
         print("PASS typing record setting: hidden in a release, shown in a diagnostic build, kept on across the update")
         print("PASS typing record: words, automatic switches, linked fixes and Backspace; off by default; secure input, password prompts and unconfirmed fields left out")
+    }
+
+    /// Which switches count as a fix. The model is not involved: `learnSwitch` hands over the word as it stayed.
+    @MainActor static func learnedWordChecks() async throws {
+        var secure = false, prompt = false
+        let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
+        func run(_ name: String, expects expected: [String], _ steps: (Harness) async throws -> Void) async throws {
+            let h = Harness()
+            h.focusChecks.hostBundleID = "com.example.Editor"
+            h.input.enableForQA()
+            h.input.recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults,
+                                                    isSecure: { secure }, passwordPrompt: { _ in prompt })
+            var learned: [String] = []
+            h.input.learnSwitch = { learned.append("\($0.before)|\($0.raw)|\($0.text)") }
+            try await steps(h)
+            for _ in 0..<20 where learned.count < max(1, expected.count) { try await Task.sleep(for: .milliseconds(5)) }
+            try require(learned == expected, "\(name): learned \(learned) instead of \(expected)")
+            secure = false; prompt = false
+        }
+        func word(_ h: Harness, _ keys: String, _ text: String) async throws {
+            h.type(keys)
+            try await h.answer([keys: text])
+            h.key(" ")
+            try await h.answer([keys: text])
+        }
+        try await run("a finished word, once the next one ends", expects: ["안녕 |gid|gid"]) { h in
+            try await word(h, "dkssud", "안녕")
+            try await word(h, "gid", "향")
+            h.rightTap()
+            try await word(h, "hello", "hello")
+        }
+        try await run("the other way, at Return", expects: ["|so|내"]) { h in
+            try await word(h, "so", "so")
+            h.rightTap()
+            h.key("\r", code: 36)
+        }
+        try await run("a word being typed", expects: ["|gid|gid"]) { h in
+            h.type("gid")
+            try await h.answer(["gid": "향"])
+            h.rightTap()
+            h.key(" ")
+            try await h.answer([:])
+            h.key("\r", code: 36)
+        }
+        try await run("letters that followed the switch belong to the word", expects: ["|gids|gids"]) { h in
+            h.type("gid")
+            try await h.answer(["gid": "향"])
+            h.rightTap()
+            h.type("s")
+            h.key(" ")
+            try await h.answer([:])
+            h.key("\r", code: 36)
+        }
+        let parts = ["cmd": "층", "cmdf": "cmdㄹ", "cmdfm": "cmd르", "cmdfmf": "cmd를", "dkssuda": "안녕a", "dkssudap": "안녕ap", "dkssudapp": "안녕app"]
+            .merging(try ["gks", "gksr", "gksrm", "gksrmf"].map { ($0, try HangulComposer.compose($0)) }) { $1 }
+        /// Types `first`, switches it, and types `rest` letter by letter, each letter decided.
+        func followed(_ h: Harness, _ first: String, presses: Int = 1, _ rest: String) async throws {
+            h.type(first)
+            try await h.answer(["cmd": "층"])
+            for press in 0..<presses { h.rightTap(time: CGEventTimestamp(press * 2 + 1) * 1_000_000_000) }
+            for count in stride(from: 1, through: rest.count, by: 1) {
+                let keys = first + rest.prefix(count)
+                h.type(String(rest.prefix(count).suffix(1)))
+                try await h.answer(presses == 2 ? [keys: try HangulComposer.compose(keys)] : parts)
+            }
+        }
+        for end in ["Space", "Return"] {
+            func finish(_ h: Harness, _ readings: [String: String]? = nil) async throws {
+                if end == "Space" { h.key(" "); try await h.answer(readings ?? parts) }
+                h.key("\r", code: 36)
+            }
+            try await run("a particle after the switch counts the switched part (\(end))", expects: ["|cmd|cmd"]) { h in
+                try await followed(h, "cmd", "fmf")
+                try await finish(h)
+            }
+            try await run("Korean that goes on with the switched syllable counts the word (\(end))", expects: ["|gksrmf|한글"]) { h in
+                try await followed(h, "gk", "srmf")
+                try await finish(h)
+            }
+            try await run("English after a switch to Korean counts the switched part (\(end))", expects: ["|dkssud|안녕"]) { h in
+                try await followed(h, "dkssud", "app")
+                try await finish(h)
+            }
+            try await run("pressed twice before a particle (\(end))", expects: []) { h in
+                try await followed(h, "cmd", presses: 2, "fmf")
+                try await finish(h, ["cmdfmf": "층를"])
+            }
+        }
+        try await run("the letters that followed were switched too", expects: ["|cmdfmf|cmdfmf"]) { h in
+            try await followed(h, "cmd", "fmf")
+            h.rightTap(time: 9_000_000_000)
+            h.key("\r", code: 36)
+        }
+        try await run("the letters that followed were deleted and the part switched back", expects: []) { h in
+            try await followed(h, "cmd", "f")
+            h.key("\u{08}", code: 51)
+            h.rightTap(time: 9_000_000_000)
+            h.key("\r", code: 36)
+        }
+        try await run("Return before the letters that followed were read", expects: []) { h in
+            try await followed(h, "cmd", "")
+            h.type("fmf")
+            h.key("\r", code: 36)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // The field is read again, and by then the letters may have gone to another one.
+        for (name, press) in [("letters typed while the field was read again", false), ("letters switched while the field was read again", true)] {
+            try await run(name, expects: []) { h in
+                try await followed(h, "cmd", "")
+                h.input.beginRouteCheck()
+                h.type("fmf")
+                if press { h.rightTap(time: 9_000_000_000) }
+                let other = AXUIElementCreateApplication(h.pid + 77)
+                h.input.updateRoute(.init(pid: h.pid, field: other, window: other, commands: .keyBindings), known: true)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await run("the same field after it was read again", expects: ["|cmd|cmd"]) { h in
+            try await followed(h, "cmd", "")
+            h.input.beginRouteCheck()
+            h.type("fmf")
+            let field = AXUIElementCreateApplication(h.pid)
+            h.input.updateRoute(.init(pid: h.pid, field: field, window: field, commands: .keyBindings), known: true)
+            try await h.answer(parts)
+            h.key("\r", code: 36)
+        }
+        try await run("pressed twice, back to the first text", expects: []) { h in
+            try await word(h, "gid", "향")
+            h.rightTap()
+            h.rightTap(time: 3_000_000_000)
+            try await word(h, "hello", "hello")
+        }
+        try await run("Escape", expects: []) { h in
+            h.type("gid")
+            try await h.answer(["gid": "향"])
+            h.key("", code: 53)
+        }
+        for (keys, text) in [("so", "so"), ("gid", "향")] {
+            try await run("Escape after switching \(text)", expects: []) { h in
+                h.type(keys)
+                try await h.answer([keys: text])
+                h.rightTap()
+                h.key("", code: 53)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await run("secure input only while the word was switched", expects: []) { h in
+            try await word(h, "gid", "향")
+            secure = true
+            h.rightTap()
+            secure = false
+            h.key("\r", code: 36)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for (name, prepare) in [("secure input", { secure = true }), ("a terminal password prompt", { prompt = true })] as [(String, () -> Void)] {
+            try await run(name, expects: []) { h in
+                try await word(h, "gid", "향")
+                prepare()
+                h.rightTap()
+                h.key("\r", code: 36)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await run("a field no decision confirmed", expects: []) { h in
+            h.type("gid")
+            h.rightTap()
+            h.key("\r", code: 36)
+        }
+        try await run("Hannyeong stopped at a sudo prompt", expects: []) { h in
+            try await word(h, "gid", "향")
+            h.rightTap()
+            h.input.recorder.setSudoPrompt(true)
+            h.key("\r", code: 36)
+        }
+        print("PASS learned words: finished, live and extended words, and the switched part of a mixed one; not a double press, Escape, secure input, password prompts or unconfirmed fields")
+    }
+
+    /// The release's own Info.plist: words are learned in it, and the typing record stays hidden.
+    @MainActor static func learnedWordStoreChecks() async throws {
+        let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
+        let manager = FileManager.default, file = fixture.directory.appendingPathComponent("learned-words.json")
+        func store(today: Int = 20_000) -> LearnedWordStore {
+            .installed(modelID: "qa-model", directory: fixture.directory, defaults: fixture.defaults, today: { today })
+        }
+        func mode(_ url: URL) throws -> Int { try manager.attributesOfItem(atPath: url.path)[.posixPermissions] as! Int }
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Resources/Hannyeong/Info.plist").standardizedFileURL
+        let release = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as! [String: Any]
+        try require(!TrainingDataRecorder.showsSetting(in: release), "A release shows the typing record")
+
+        // A new user: on without a setting, and no file until a word is switched.
+        let words = store()
+        try require(words.isEnabled && words.isReadable && words.entries.isEmpty && !manager.fileExists(atPath: fixture.directory.path),
+                    "Learning is not on for a new user, or opening it wrote a file")
+        for _ in 0..<2 { try words.record(raw: "gid", towardEnglish: true, gap: 5) }
+        try require(try mode(file) == 0o600 && mode(fixture.directory) == 0o700 &&
+                    manager.contentsOfDirectory(atPath: fixture.directory.path) == ["learned-words.json"],
+                    "The learned words are readable by others, or a second file was left")
+        try require(store().word("gid")?.count == 2, "The learned words did not survive a restart")
+
+        // An updating user keeps the files that were there.
+        let corrections = fixture.directory.appendingPathComponent("corrections.json")
+        try Data("{}".utf8).write(to: corrections)
+        try Data(#"{"entries":[{"raw":"gid","count":2,"gap":5,"modelID":"qa-model"}]}"#.utf8).write(to: file)
+        try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        let updated = store()
+        try require(try updated.word("gid")?.count == 2 && mode(file) == 0o600 && Data(contentsOf: corrections) == Data("{}".utf8),
+                    "An earlier file was not taken over, or stayed readable by others")
+
+        // Used words stay; the rest leave the file after half a year.
+        try updated.record(raw: "so", towardEnglish: false, gap: -5)
+        try store(today: 20_100).use("gid")
+        let later = store(today: 20_000 + LearnedWords.keepDays + 1)
+        try require(later.entries.map(\.raw) == ["gid"] && !String(decoding: Data(contentsOf: file), as: UTF8.self).contains("\"so\""),
+                    "A word unused for half a year is still saved")
+
+        fixture.defaults.set(false, forKey: LearnedWordStore.enabledKey)
+        try require(!later.isEnabled && later.word("gid") == nil && later.entries.count == 1, "The off switch still applies a word, or forgot it")
+        fixture.defaults.set(true, forKey: LearnedWordStore.enabledKey)
+        try later.remove(later.entries)
+        try require(store().entries.isEmpty, "A deleted word came back")
+
+        // An unreadable file is left alone and nothing is learned until everything is deleted.
+        let broken = Data("{".utf8)
+        try broken.write(to: file)
+        let unreadable = store()
+        do { try unreadable.record(raw: "gid", towardEnglish: true, gap: 5); throw DirectFailure(detail: "A word was learned over an unreadable file") }
+        catch LearnedWordStore.Failure.unreadable {}
+        try require(try !unreadable.isEnabled && !unreadable.isReadable && Data(contentsOf: file) == broken, "An unreadable file was used or changed")
+        try unreadable.removeAll()
+        try require(unreadable.isEnabled && !manager.fileExists(atPath: file.path), "Deleting everything left the file, or did not start again")
+        try unreadable.record(raw: "gid", towardEnglish: true, gap: 5)
+        try unreadable.removeAll()
+        try require(try unreadable.entries.isEmpty && manager.contentsOfDirectory(atPath: fixture.directory.path) == ["corrections.json"],
+                    "Deleting everything left words, or touched another file")
+        print("PASS learned words store: on in a release, owner-only file, earlier and unreadable files, off switch, half a year unused, deletion; the typing record stays hidden")
     }
 
     static func typingRecordFileChecks() throws {
@@ -1391,12 +1629,17 @@ struct DirectInputQA {
             }
         }
         // A switched word keeps its switched part, and the letters after it are still read as Korean.
+        // The switched part is learned once; letters that went to another field are not.
+        let fixture = RecordFixture(enabled: false); defer { fixture.remove() }
         var switched: [(name: String, run: @MainActor () async throws -> Void)] = []
         for end in [Found.field, .otherField, .passwordField] {
             for letter in 0...3 {
                 for busyReads in [0, 1] {
                     switched.append(("a switched word, busy after \(letter) more letters, \(busyReads) route reads fail, then \(end)", {
                         let panel = try await Panel(native: true), h = panel.h
+                        h.input.recorder = TrainingDataRecorder(directory: fixture.directory, defaults: fixture.defaults, isSecure: { false }, passwordPrompt: { _ in false })
+                        var learned: [String] = []
+                        h.input.learnSwitch = { learned.append("\($0.raw)|\($0.text)") }
                         for key in "cmd" { h.type(String(key)); try await h.answer(korean) }
                         h.rightTap()
                         try require(h.text == "cmd", "The word was not switched: \(h.text)")
@@ -1412,12 +1655,14 @@ struct DirectInputQA {
                             // The local composition can be right before the last letter was decided.
                             for _ in 0..<60 { try await h.answer(korean); try await Task.sleep(for: .milliseconds(5)) }
                             h.key("\r", code: 36)
-                            try require(h.submitted == ["cmd를"], "submitted \(h.submitted)")
+                            for _ in 0..<40 where learned.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+                            try require(h.submitted == ["cmd를"] && learned == ["cmd|cmd"], "submitted \(h.submitted), learned \(learned)")
                         } else {
                             try await panel.waitForRead(reads + 1 + busyReads)
                             try await h.answer(korean)
                             try await Task.sleep(for: .milliseconds(40))
-                            try require(h.text.hasPrefix("cmd"), "The switched part was edited: \(h.text)")
+                            // All that was decided before the field changed may count, never the letters after it.
+                            try require(h.text.hasPrefix("cmd") && learned.allSatisfy { $0 == "cmd|cmd" }, "The switched part was edited: \(h.text), learned \(learned)")
                         }
                         try require(h.errors.isEmpty && h.input.enabled, "\(h.errors)")
                         panel.close()
