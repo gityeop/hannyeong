@@ -10,9 +10,9 @@
   <meta name="color-scheme" content="light dark">
   <script>try { const theme = localStorage.getItem('hannyeong.theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch (e) {}</script>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap">
-  <link rel="stylesheet" href="./styles.css?v=toys-20261228c">
-  <script type="importmap">{ "imports": { "./toys/toys.js": "./toys/toys.js?v=toys-20261228c", "./toys/scenes.js": "./toys/scenes.js?v=toys-20261228c", "./toys/gl.js": "./toys/gl.js?v=toys-20261228c", "./toys/shapes.js": "./toys/shapes.js?v=toys-20261228c", "./toys/characters.js": "./toys/characters.js?v=toys-20261228c", "./toys/physics.js": "./toys/physics.js?v=toys-20261228c", "./toys/math.js": "./toys/math.js?v=toys-20261228c" } }</script>
-  <script type="module" src="./main.js?v=toys-20261228c"></script>
+  <link rel="stylesheet" href="./styles.css?v=toys-20261228d">
+  <script type="importmap">{ "imports": { "./toys/toys.js": "./toys/toys.js?v=toys-20261228d", "./toys/scenes.js": "./toys/scenes.js?v=toys-20261228d", "./toys/gl.js": "./toys/gl.js?v=toys-20261228d", "./toys/shapes.js": "./toys/shapes.js?v=toys-20261228d", "./toys/characters.js": "./toys/characters.js?v=toys-20261228d", "./toys/physics.js": "./toys/physics.js?v=toys-20261228d", "./toys/math.js": "./toys/math.js?v=toys-20261228d" } }</script>
+  <script type="module" src="./main.js?v=toys-20261228d"></script>
   <script type="module" src="./analytics.js?v=20261020-consent"></script>
 </head>
 <body>
@@ -77,7 +77,7 @@
       </table>
     </section>
 
-    <section id="input-features" aria-labelledby="h-input-features">
+    <section id="input-features" data-nav="#how" aria-labelledby="h-input-features">
       <div class="live-main wide">
         <button class="toy" type="button" aria-label="스스로 움직이는 한·영 스위치. 누르면 다음 예문을 칩니다."><canvas data-toy="switch"></canvas></button>
         <div class="statement"><h2 id="h-input-features">치는 동안 한글과&nbsp;영어를 실시간으로 판별해요.</h2></div>
@@ -86,16 +86,21 @@
         <p class="live-line"><span data-words></span><span data-caret></span></p>
         <p class="live-keys"><span>누른 키</span><span data-keys></span></p>
       </div>
-      <div class="live-options col">
-        <div>
-          <h3>이런 옵션도 있어요</h3>
-          <p>자동 판별을 끄면 쓸 수 있어요.</p>
-          <dl>
-            <div><dt>앱별 기본 표시</dt><dd>앱마다 한글로 볼지 영어로 볼지 골라요.</dd></div>
-            <div><dt>반대 언어 미리보기</dt><dd>반대 언어로는 어떻게 보이는지 커서 위에 보여 줘요.</dd></div>
-          </dl>
-        </div>
-        <video class="alternate-preview-video" autoplay muted loop playsinline controls preload="metadata" poster="./assets/alternate-preview-poster.jpg" width="1920" height="1078" aria-label="메모 앱에서 타이핑하며 반대 언어를 커서 위에서 확인하는 한녕 실제 사용 영상"><source src="./assets/alternate-preview.mp4" type="video/mp4"></video>
+      <h3 class="options-title wide">이런 옵션도 있어요</h3>
+      <div class="live-options wide">
+        <article>
+          <div class="option-visual app-displays" role="img" aria-label="메모는 한글, 터미널은 영어로 표시하는 예시">
+            <div><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="17"/><path d="M18 22h28M18 32h28M18 42h16"/></svg><span>메모</span><span class="mini-switch"><b>한</b><b>A</b></span></div>
+            <div><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="17"/><path d="m18 21 11 11-11 11M34 43h13"/></svg><span>터미널</span><span class="mini-switch is-en"><b>한</b><b>A</b></span></div>
+          </div>
+          <h4>앱별 기본 표시</h4><p>앱마다 한글로 볼지 영어로 볼지 골라요.</p>
+        </article>
+        <article>
+          <div class="option-visual other-reading" role="img" aria-label="‘미리보기’를 치는 동안 커서 위 말풍선에 같은 키의 영어 ‘alflqhrl’이 보이는 예시">
+            <span class="reading-bubble">alflqhrl</span><span class="reading-word">미리보기</span>
+          </div>
+          <h4>반대 언어 미리보기</h4><p>반대 언어로는 어떻게 보이는지 커서 위에 보여 줘요.</p>
+        </article>
       </div>
     </section>
 

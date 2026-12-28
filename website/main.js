@@ -186,20 +186,20 @@ labelThemeToggle();
 
 stage.setDark(currentTheme() === 'dark');
 
+// 화면 가운데에 있는 구역의 메뉴에 밑줄을 긋습니다. 메뉴에 없는 구역은 data-nav로 정하고, 정하지 않은 구역에서는 밑줄을 지웁니다.
 const navLinks = Array.from(document.querySelectorAll('.nav-links a[href^="#"]'));
-const navObserver = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    for (const link of navLinks) {
-      if (link.getAttribute('href') === `#${entry.target.id}`) link.setAttribute('aria-current', 'true');
-      else link.removeAttribute('aria-current');
-    }
+const navSections = Array.from(document.querySelector('main').children);
+const markNav = () => {
+  const section = navSections.findLast((item) => item.getBoundingClientRect().top <= innerHeight / 2);
+  const current = section && (section.dataset.nav || `#${section.id}`);
+  for (const link of navLinks) {
+    if (link.getAttribute('href') === current) link.setAttribute('aria-current', 'true');
+    else link.removeAttribute('aria-current');
   }
-}, { rootMargin: '-45% 0px -50% 0px' });
-for (const link of navLinks) {
-  const target = document.querySelector(link.getAttribute('href'));
-  if (target) navObserver.observe(target);
-}
+};
+addEventListener('scroll', markNav, { passive: true });
+addEventListener('resize', markNav);
+markNav();
 
 const introVideo = document.querySelector('[data-scroll-play]');
 const introVideoObserver = new IntersectionObserver(([entry]) => {
