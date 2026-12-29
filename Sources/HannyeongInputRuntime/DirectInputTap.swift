@@ -45,7 +45,7 @@ final class DirectInputTap {
     private var decisionStarted: TimeInterval = 0
     private var observedFirstCommand = false
     private var liveDetection = true
-    private var fixedLanguage: DirectBackfill.Language?
+    private var fixedLanguage: DirectLanguage?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var commandTap: CFMachPort?
@@ -163,13 +163,12 @@ final class DirectInputTap {
         self.latencyLogger = Logger(subsystem: sourceID, category: "TypingLatency")
     }
 
-    func configure(live: Bool, fixedEnglish: Bool?, backfill: Bool) {
-        let language: DirectBackfill.Language? = fixedEnglish.map { $0 ? .english : .korean }
-        guard liveDetection != live || fixedLanguage != language || session.backfillEnabled != backfill else { return }
+    func configure(live: Bool, fixedEnglish: Bool?) {
+        let language: DirectLanguage? = fixedEnglish.map { $0 ? .english : .korean }
+        guard liveDetection != live || fixedLanguage != language else { return }
         reset()
         liveDetection = live
         fixedLanguage = language
-        session.backfillEnabled = backfill
     }
 
     #if DIRECT_INPUT_QA
@@ -231,10 +230,10 @@ final class DirectInputTap {
             commandSource = runSource
         }
         let previous = DirectInputSource.current()
-        let language: DirectBackfill.Language
+        let language: DirectLanguage
         if let fixedLanguage { language = fixedLanguage }
         else if !managesInputSource, let saved = UserDefaults.standard.string(forKey: "direct.preferredLanguage"),
-                let preferred = DirectBackfill.Language(rawValue: saved) { language = preferred }
+                let preferred = DirectLanguage(rawValue: saved) { language = preferred }
         else { language = try DirectInputSource.initialLanguage(for: previous) }
         latencyLogger.notice("Typing start; selectedSource=\(previous, privacy: .public) initialLanguage=\(language.rawValue, privacy: .public) managesSource=\(self.managesInputSource)")
         if managesInputSource {
@@ -1349,7 +1348,6 @@ final class DirectInputTap {
         guard case .boundary(let result) = text else {
             throw DirectFailure(detail: "The completed-word decision is missing.")
         }
-        let previousText = request.recent?.text
         let wordID = session.finishingWordID
         guard let edit = try session.finish(result, for: request) else { return }
         try emit(edit, proxy)
@@ -1375,19 +1373,10 @@ final class DirectInputTap {
             event.koreanScore = result.basis?.koreanScore
             event.learned = result.basis?.learned
             recorder.record(event)
-            if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
-                var rewrite = trainingEvent(.priorWordRewrite, word: wordID)
-                rewrite.previous = previousText
-                rewrite.selected = String(replacement.dropLast(result.text.count))
-                recorder.record(rewrite)
-            }
         }
         #if !DIRECT_INPUT_QA
         let app = UsageStats.frontmostApp
         UsageStats.shared.recordWord(korean: UsageStats.isKorean(result.text), automatic: request.manualText == nil && request.fixed.isEmpty, app: app)
-        if let replacement = result.replacement, let previousText, replacement != previousText + result.text {
-            UsageStats.shared.record(.priorWordCorrection, app: app)
-        }
         let language = session.preferredLanguage.rawValue
         preferencesQueue.async { UserDefaults.standard.set(language, forKey: "direct.preferredLanguage") }
         #endif

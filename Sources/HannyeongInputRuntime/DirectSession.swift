@@ -8,16 +8,14 @@ public struct DirectFailure: LocalizedError, DiagnosticError {
     public var diagnosticCode: String { detail }
 }
 
-/// Owns the current word and the bounded, already emitted words eligible for reconsideration.
+/// Owns the current word, the finished words that wait for a decision, and the last word decided.
 struct DirectSession {
     struct Snapshot: Equatable {
         let revision: Int
         let raw: String
         let before: String
         var separator: String? = nil
-        var recent: DirectBackfill.State? = nil
         var manualText: String? = nil
-        var backfillEnabled = true
         var fixed: [FixedPart] = []
     }
     /// The start of a word that right Command switched before more letters followed. Its text stays,
@@ -31,7 +29,7 @@ struct DirectSession {
     struct Projection: Equatable {
         let text: String
         let koreanStart: Int?
-        /// `DirectBackfill.Basis.learned`, for a word no boundary decision finishes.
+        /// `DirectResolution.Basis.learned`, for a word no boundary decision finishes.
         var learned: Bool?
         init(text: String, raw: String) throws {
             guard let candidate = try CandidateBuilder.candidates(for: raw, includeSplits: true).first(where: { $0.text == text }) else {
@@ -48,7 +46,7 @@ struct DirectSession {
     }
     enum Decision: Equatable {
         case live(Projection)
-        case boundary(DirectBackfill.Resolution)
+        case boundary(DirectResolution)
     }
     struct Edit: Equatable {
         let deleteCount: Int
@@ -81,15 +79,15 @@ struct DirectSession {
     /// Changes with every reset: words that share it are each other's context.
     private(set) var contextID = UUID()
     private var reverseCurrent: (text: String, koreanStart: Int?, fixed: [FixedPart])?
-    private(set) var preferredLanguage: DirectBackfill.Language = .english
-    private var languageHistory: [DirectBackfill.Language] = []
+    private(set) var preferredLanguage: DirectLanguage = .english
+    private var languageHistory: [DirectLanguage] = []
 
-    mutating func setInitialLanguage(_ language: DirectBackfill.Language) {
+    mutating func setInitialLanguage(_ language: DirectLanguage) {
         preferredLanguage = language
         languageHistory.removeAll()
     }
 
-    private mutating func observe(_ language: DirectBackfill.Language?) {
+    private mutating func observe(_ language: DirectLanguage?) {
         guard let language else { return }
         languageHistory.append(language)
         languageHistory = Array(languageHistory.suffix(4))
@@ -121,15 +119,11 @@ struct DirectSession {
     }
     private var completed: [CompletedWord] = []
     private var lastWord: LastWord?
-    private(set) var recent: DirectBackfill.State?
-    var backfillEnabled = true {
-        didSet { if !backfillEnabled { recent = nil } }
-    }
     var snapshot: Snapshot {
         if let word = completed.first {
-            return Snapshot(revision: word.revision, raw: word.raw, before: context, separator: word.separator, recent: recent, manualText: word.manualText, backfillEnabled: backfillEnabled, fixed: word.fixed)
+            return Snapshot(revision: word.revision, raw: word.raw, before: context, separator: word.separator, manualText: word.manualText, fixed: word.fixed)
         }
-        return Snapshot(revision: revision, raw: raw, before: context, recent: recent, backfillEnabled: backfillEnabled, fixed: fixed)
+        return Snapshot(revision: revision, raw: raw, before: context, fixed: fixed)
     }
     var hasDecision: Bool { !completed.isEmpty || (!raw.isEmpty && !manualCurrent) }
 
@@ -159,7 +153,6 @@ struct DirectSession {
     mutating func applyFeedback(_ projection: Projection, for target: FeedbackTarget) -> Edit? {
         guard feedbackTarget == target else { return nil }
         revision += 1
-        recent = nil
         if !raw.isEmpty {
             reverseCurrent = (displayed, koreanStart, fixed)
             koreanStart = projection.koreanStart
@@ -315,35 +308,25 @@ struct DirectSession {
         word.alternate = previous
         lastWord = word
         context = String((word.before + word.text + word.separator).suffix(120))
-        recent = nil
         return Self.difference(from: previous + word.separator, to: word.text + word.separator)
     }
 
-    mutating func finish(_ result: DirectBackfill.Resolution, for request: Snapshot) throws -> Edit? {
+    mutating func finish(_ result: DirectResolution, for request: Snapshot) throws -> Edit? {
         guard snapshot == request else { return nil }
         guard let word = completed.first else { throw DirectFailure(detail: "The boundary decision has no completed word.") }
-        let before = (recent?.text ?? "") + completed.map(\.displayed).joined() + displayed
+        let before = completed.map(\.displayed).joined() + displayed
         let suffix = completed.dropFirst().map(\.displayed).joined() + displayed
-        let prefix: String
-        if let replacement = result.replacement {
-            guard let recent else { throw DirectFailure(detail: "The backfill has no owned preceding words.") }
-            prefix = replacement
-            context = String((recent.before + replacement + word.separator).suffix(120))
-        } else {
-            prefix = (recent?.text ?? "") + result.text
-            context = String((context + result.text + word.separator).suffix(120))
-        }
-        let edit = Self.difference(from: before, to: prefix + word.separator + suffix)
+        context = String((context + result.text + word.separator).suffix(120))
+        let edit = Self.difference(from: before, to: result.text + word.separator + suffix)
         completed.removeFirst()
         lastWord = LastWord(id: word.id, raw: word.raw, text: result.text, separator: word.separator,
                             before: String(context.dropLast(result.text.count + word.separator.count)), alternate: word.alternate,
                             fixed: word.fixed)
-        recent = result.next
         observe(result.confirmedLanguage)
         return edit
     }
 
-    /// Extra spaces must stay in the owned suffix; punctuation ends the reconsideration window.
+    /// What follows a finished word belongs to it until the next word begins.
     mutating func recordSeparator(_ text: String) {
         if !completed.isEmpty {
             completed[completed.count - 1].separator += text
@@ -352,10 +335,6 @@ struct DirectSession {
         }
         context = String((context + text).suffix(120))
         if lastWord != nil { lastWord!.separator += text }
-        if text.allSatisfy({ $0 == " " }), var recent {
-            recent.words[recent.words.count - 1].separator += text
-            self.recent = recent
-        } else { recent = nil }
         revision += 1
     }
 
@@ -371,7 +350,6 @@ struct DirectSession {
         reverseCurrent = nil
         completed.removeAll()
         lastWord = nil
-        recent = nil
         revision += 1
     }
 

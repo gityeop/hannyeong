@@ -33,40 +33,6 @@ final class CompositionSession {
         var text: String { selected + separator }
     }
 
-    private enum Language { case english, korean }
-
-    /// A word's reading with the probability of every candidate reading.
-    private struct Decided: Sendable {
-        let text: String
-        let probabilities: [String: Double]
-        var confidence: Double { probabilities[text]! }
-    }
-
-    /// Already committed words that can be reconsidered after an unsure Korean/English choice.
-    /// `decided` follows the model word by word; `other` starts from the other reading of the first word.
-    /// A later confident word (the anchor) picks `other` when it agrees with it; see scripts/backfill-sim.py.
-    private struct Reconsideration {
-        let before: String
-        var words: [Word]
-        var decided: [String]
-        var other: [String]
-        var range: NSRange
-        var text: String { zip(decided, words).map { $0 + $1.separator }.joined() }
-        /// A sentence-initial single word waits for a second anchor in this language.
-        var confirming: Language? = nil
-    }
-
-    /// Thresholds measured by scripts/backfill-sim.py (2026-10-20).
-    private enum Backfill {
-        static let hold = 0.9
-        static let anchor = 0.95
-        static let floor = 0.05
-        static let window = 4
-        /// Keep both interpretations when both readings are at least this common (Zipf).
-        static let englishZipf = 5.5
-        static let koreanZipf = 5.0
-    }
-
     private struct Feedback {
         let conversionID: UUID
         let raw: String
@@ -95,9 +61,6 @@ final class CompositionSession {
     /// or replaced there, so only the word still being composed can change.
     private let committedTextEdits: Bool
     private let emulatesWordDeletion: Bool
-    private var priorWordCorrectionEnabled: Bool {
-        committedTextEdits && PriorWordCorrectionSettings.enabled(in: previewDefaults)
-    }
     private let onPreviewStart: (() -> Void)?
     private let onPreview: ((String?) -> Void)?
     private let onError: ((Error) -> Void)?
@@ -105,7 +68,6 @@ final class CompositionSession {
     private let diagnosticLogger = Logger(subsystem: "com.yeop.inputmethod.Hannyeong", category: "CommandDiagnostics")
     let diagnosticID = UUID().uuidString
     private var words: [Word] = []
-    private var reconsideration: Reconsideration?
     private var raw = "" {
         didSet {
             if raw != oldValue {
@@ -126,11 +88,11 @@ final class CompositionSession {
     private let postHostBackspaces: (Int) -> Void
     private let prepareNativeTerminalEdit: (String) async throws -> NativeTerminalOwnership.Edit
     private var inputGeneration = 0
-    private var rewriteTask: Task<Void, Never>?
+    private var recoveryTask: Task<Void, Never>?
     private var inlineTask: Task<Void, Never>?
     private var bufferedEvents: [NSEvent] = []
     private var drainingEvents = false
-    var hasPendingRewrite: Bool { rewriteTask != nil || inlineTask != nil || drainingEvents }
+    var hasPendingRewrite: Bool { recoveryTask != nil || inlineTask != nil || drainingEvents }
     private var context = ""
     private var contextSelection: NSRange?
     private var active = true
@@ -203,7 +165,6 @@ final class CompositionSession {
     }
 
     private func handleNow(_ event: NSEvent) -> Bool {
-        if !priorWordCorrectionEnabled { reconsideration = nil }
         if let count = hostDeletionCount(for: event) {
             postHostBackspaces(count)
             return true
@@ -215,22 +176,15 @@ final class CompositionSession {
         }
         switch event.keyCode {
         case 53: // Escape explicitly chooses the original keys.
-            reconsideration = nil
             if !raw.isEmpty || !words.isEmpty { commitRaw(); return true }
             return false
         case 51:
             if event.modifierFlags.contains(.option) { return deleteWord() }
-            let handled = backspace()
-            if !handled, reconsideration != nil, !drainingEvents {
-                // Chromium applies a host deletion after IMK returns. Keep following keys queued
-                // until the shortened committed span is visible at the actual caret.
-                confirmRecentCommit()
-            }
-            return handled
+            return backspace()
         case 36, 76:
             do {
                 try commitForReturn()
-                if rewriteTask != nil || inlineTask != nil {
+                if recoveryTask != nil || inlineTask != nil {
                     bufferedEvents.append(event)
                     return true
                 }
@@ -256,7 +210,6 @@ final class CompositionSession {
             if raw.isEmpty && words.isEmpty {
                 // Own commits already contain the context, even when the host cannot return it.
                 if contextSelection != client.selectedRange() {
-                    if let recent = reconsideration, !recentMatchesCaret(recent) { reconsideration = nil }
                     context = precedingText()
                 }
                 lastCommit = nil
@@ -289,7 +242,6 @@ final class CompositionSession {
         // The replaced selection is not this session's commit; never reverse or correct it later.
         lastCommit = nil
         feedback = nil
-        reconsideration = nil
         contextSelection = nil
         logDiagnostic("selection_converted")
         return true
@@ -321,7 +273,6 @@ final class CompositionSession {
         cancelLivePreviewTask()
         CommittedInputEvents.shared.cancel(owner: diagnosticID)
         commitPending()
-        reconsideration = nil
         onPreview?(nil)
         active = false
         lastCommit = nil
@@ -372,7 +323,6 @@ final class CompositionSession {
         recordPending(source: "manual", end: "escape") { $0 }
         let text = rawText
         words.removeAll()
-        reconsideration = nil
         raw = ""
         onPreview?(nil)
         if !text.isEmpty {
@@ -389,7 +339,6 @@ final class CompositionSession {
             let text = try previewText()
             try recordPending(source: "preview-setting", end: "context-left", text: preview)
             words.removeAll()
-            reconsideration = nil
             raw = ""
             onPreview?(nil)
             if !text.isEmpty {
@@ -405,7 +354,6 @@ final class CompositionSession {
         logDiagnostic("toggle_begin")
         do {
             if !raw.isEmpty {
-                defer { reconsideration = nil }
                 try decideQueuedWords()
                 let pending = Conversion(raw: raw, selected: try currentPreview(), separator: "", before: context,
                                          range: client.markedRange(), source: .inlinePreview)
@@ -413,7 +361,7 @@ final class CompositionSession {
                 words.append(Word(raw: pending.raw, separator: ""))
                 raw = ""
                 // Replace the owned marked text before sending anything to the terminal's PTY.
-                try commitWords([alternate], source: .languageShortcut)
+                try commitWord(alternate, source: .languageShortcut)
                 lastCommit?.languageAlternative = pending.selected
                 if let word = lastCommit {
                     recordChange(.languageToggle, of: Feedback(conversionID: word.id, raw: word.raw, before: word.before,
@@ -469,7 +417,6 @@ final class CompositionSession {
     }
 
     private func finishPendingForShortcut(preservePreview: Bool) throws {
-        defer { reconsideration = nil }
         guard !rawText.isEmpty else { return }
         // Earlier queued words retain their model decisions even during rapid typing.
         try decideQueuedWords()
@@ -480,15 +427,15 @@ final class CompositionSession {
             raw = ""
             if !inlineComposition.isActive { render() }
             let selected = try preservePreview ? displayed :
-                ReturnDecision.resolve(decision(for: keys, before: context, separator: "").request).text
-            try commitWords([selected], source: preservePreview ? .inlinePreview : .automaticOrMemory)
+                ReturnDecision.resolve(decision(for: keys, before: context, separator: ""))
+            try commitWord(selected, source: preservePreview ? .inlinePreview : .automaticOrMemory)
         }
     }
 
     /// Decides and commits every queued word in order.
     private func decideQueuedWords() throws {
-        while rewriteTask == nil, inlineTask == nil, let next = try nextRequests() {
-            try advance(next.requests.map { try ReturnDecision.resolve($0) })
+        while recoveryTask == nil, inlineTask == nil, let word = words.first {
+            try commitWord(ReturnDecision.resolve(decision(for: word.raw, before: context, separator: word.separator)))
         }
     }
 
@@ -540,15 +487,15 @@ final class CompositionSession {
                 // Coalesce rapid keystrokes; typing itself never waits for the model.
                 try await Task.sleep(for: .milliseconds(80))
                 guard let self else { return }
-                let result = try await self.decision(for: keys, before: before).request()
+                let result = try await self.decision(for: keys, before: before)()
                 guard !Task.isCancelled, self.active, self.raw == keys,
                       self.liveDetectionEnabled else { return }
                 guard let reading = try CandidateBuilder.candidates(for: keys, includeSplits: true)
-                    .first(where: { $0.text == result.text }) else {
+                    .first(where: { $0.text == result }) else {
                     throw SessionError("The live decision is not a valid candidate.")
                 }
-                self.livePreviewKoreanStart = result.text == keys ? nil : (reading.splitIndex ?? 0)
-                self.livePreviewText = result.text
+                self.livePreviewKoreanStart = result == keys ? nil : (reading.splitIndex ?? 0)
+                self.livePreviewText = result
                 self.render()
             } catch is CancellationError {
                 // A newer key or a completed composition owns the display now.
@@ -604,14 +551,12 @@ final class CompositionSession {
             if !inlineComposition.isActive { render() }
         }
         try decideQueuedWords()
-        reconsideration = nil
     }
 
     private func appendToLastConversion(_ suffix: String) -> Bool {
         guard var commit = lastCommit else { return false }
         guard commit.range.location != NSNotFound,
               client.selectedRange() == NSRange(location: commit.range.location + commit.range.length, length: 0) else {
-            reconsideration = nil
             lastCommit = nil
             return false
         }
@@ -619,13 +564,6 @@ final class CompositionSession {
         commit.separator += suffix
         commit.range.length += suffix.utf16.count
         lastCommit = commit
-        if Self.spaces(suffix), var recent = reconsideration {
-            recent.words[recent.words.count - 1].separator += suffix
-            recent.range.length += suffix.utf16.count
-            reconsideration = recent
-        } else {
-            reconsideration = nil
-        }
         context = String((commit.before + commit.text).suffix(120))
         contextSelection = client.selectedRange()
         feedback = nil
@@ -633,7 +571,6 @@ final class CompositionSession {
     }
 
     private func trackHostInsertion(_ text: String) {
-        reconsideration = nil
         let caret = client.selectedRange()
         if contextSelection == caret, caret.length == 0, caret.location != NSNotFound {
             context = String((context + text).suffix(120))
@@ -695,30 +632,15 @@ final class CompositionSession {
             return true
         }
         if nativeTerminalClient {
-            reconsideration = nil
             lastCommit = nil
             contextSelection = nil
             return false
         }
-        if var recent = reconsideration, var commit = lastCommit,
-           recent.words.last?.separator.last == " ", commit.separator.last == " ",
-           recentMatchesCaret(recent) {
-            recent.words[recent.words.count - 1].separator.removeLast()
-            recent.range.length -= 1
-            commit.separator.removeLast()
-            commit.range.length -= 1
-            reconsideration = recent
-            lastCommit = commit
-            context = String((commit.before + commit.text).suffix(120))
-            contextSelection = NSRange(location: NSMaxRange(recent.range), length: 0)
-        } else {
-            reconsideration = nil
-            lastCommit = nil
-            if contextSelection == client.selectedRange(), let last = context.last {
-                context.removeLast()
-                let caret = client.selectedRange()
-                contextSelection = NSRange(location: max(0, caret.location - String(last).utf16.count), length: 0)
-            }
+        lastCommit = nil
+        if contextSelection == client.selectedRange(), let last = context.last {
+            context.removeLast()
+            let caret = client.selectedRange()
+            contextSelection = NSRange(location: max(0, caret.location - String(last).utf16.count), length: 0)
         }
         feedback = nil
         return false
@@ -758,10 +680,7 @@ final class CompositionSession {
             render()
             return true
         }
-        guard !words.isEmpty else {
-            reconsideration = nil
-            return false
-        }
+        guard !words.isEmpty else { return false }
         while let word = words.popLast() {
             if !word.raw.isEmpty { break }
         }
@@ -814,7 +733,6 @@ final class CompositionSession {
                                preferred: preferred, scope: scope)
         let text = preferred + target.separator
         words.removeAll()
-        reconsideration = nil
         raw = ""
         onPreview?(nil)
         client.insertText(text, replacementRange: target.range)
@@ -860,248 +778,40 @@ final class CompositionSession {
         catch { report(error) }
     }
 
-    private typealias DecisionRequest = @Sendable () async throws -> Decided
+    private typealias DecisionRequest = @Sendable () async throws -> String
 
-    private func decision(for raw: String, before: String, separator: String? = nil, allowsEntity: Bool = true)
-        throws -> (request: DecisionRequest, locksSpelling: Bool) {
-        guard !raw.isEmpty else { return ({ Decided(text: "", probabilities: ["": 1]) }, false) }
+    private func decision(for raw: String, before: String, separator: String? = nil) throws -> DecisionRequest {
+        guard !raw.isEmpty else { return { "" } }
         let candidates = try CandidateBuilder.candidates(for: raw, includeSplits: true)
         let memory = try corrections.load()
         if let preferred = memory.preferred(raw: raw, before: before) {
             guard candidates.contains(where: { $0.text == preferred }) else {
                 throw SessionError("The saved correction is not a valid candidate.")
             }
-            return ({ Decided(text: preferred, probabilities: [preferred: 1]) }, false)
+            return { preferred }
         }
         let frequencies = try wordFrequencies ?? LocalModelService.wordFrequencies()
-        if allowsEntity, let entity = try RegisteredEntityReading.match(raw: raw, before: before, separator: separator,
+        if let entity = try RegisteredEntityReading.match(raw: raw, before: before, separator: separator,
                 candidates: candidates, userNames: entities.names, frequencies: frequencies) {
-            return ({ Decided(text: entity.text, probabilities: [entity.text: 1]) }, true)
+            return { entity.text }
         }
         let local = try localClient ?? LocalModelService.client()
-        return ({
-            let result = try await local.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
-                                                 isComplete: separator != nil)
-            return Decided(text: result.text, probabilities: result.probabilities)
-        }, false)
-    }
-
-    private var nextWord: Word? { words.first }
-
-    /// The decisions the next word needs: one, or one per interpretation of the recent commits.
-    private func nextRequests() throws -> (word: Word, requests: [DecisionRequest])? {
-        guard let word = nextWord else { return nil }
-        if !priorWordCorrectionEnabled { reconsideration = nil }
-        let before = reconsideration.map { String(($0.before + $0.text).suffix(120)) } ?? context
-        let decided = try decision(for: word.raw, before: before, separator: word.separator)
-        if decided.locksSpelling { reconsideration = nil }
-        guard let recent = reconsideration else { return (word, [decided.request]) }
-        let alternateContext = String((recent.before + zip(recent.other, recent.words).map { $0 + $1.separator }.joined()).suffix(120))
-        let alternate = try decision(for: word.raw, before: alternateContext, separator: word.separator, allowsEntity: false)
-        return (word, [decided.request, alternate.request])
-    }
-
-    /// Commits each word immediately; only internal records wait for a confident following word.
-    private func advance(_ results: [Decided]) throws {
-        guard let previous = reconsideration else {
-            let word = words[0], result = results[0]
-            let other = try otherReading(of: result, for: word), before = context
-            try commitWords([result.text])
-            guard active else { return }
-            if let other, let commit = lastCommit {
-                reconsideration = Reconsideration(before: before, words: [word], decided: [result.text],
-                                                   other: [other], range: commit.range)
-            }
-            return
-        }
-        var recent = previous
-        let word = words[0]
-        let (decided, other) = (results[0], results[1])
-        let anchor = decided.text == other.text && min(decided.confidence, other.confidence) >= Backfill.anchor
-            ? try anchorLanguage(of: decided.text, raw: word.raw) : nil
-        var otherText = other.text
-        // A Korean prefix can bias both chains toward Korean. Keep an unsure next
-        // word in the alternate chain's language until a confident anchor resolves it.
-        if anchor == nil, let direction = try language(of: previous.other[0], raw: previous.words[0].raw),
-           try language(of: otherText, raw: word.raw) != direction,
-           let alternate = try otherReading(of: other, for: word),
-           try language(of: alternate, raw: word.raw) == direction {
-            otherText = alternate
-        }
-        recent.words.append(word)
-        recent.decided.append(decided.text)
-        recent.other.append(otherText)
-        var keep = false
-        var replace = false
-        if let confirming = recent.confirming {
-            replace = anchor == confirming
-        } else if let anchor {
-            let waiting = Array(zip(previous.other, previous.words))
-            let agrees = try waiting.allSatisfy { text, word in
-                try language(of: text, raw: word.raw) == anchor && text.allSatisfy(Self.readable)
-            }
-            let left = leftLanguage(in: previous.before)
-            if agrees, left == nil, waiting.count == 1, Self.spaces(word.separator) {
-                recent.confirming = anchor
-                keep = true
-            } else {
-                replace = agrees && (left == anchor || waiting.count >= 2)
-            }
-        } else {
-            keep = Self.spaces(word.separator) && recent.decided.count < Backfill.window
-        }
-        if replace, recent.other.dropLast() != recent.decided.dropLast() {
-            UsageStats.shared.record(.priorWordCorrection, app: statsApp)
-        }
-        try commitWords(replace ? recent.other : [decided.text], replacing: replace ? previous : nil)
-        reconsideration = nil
-        if keep, let commit = lastCommit, commit.range.location != NSNotFound {
-            let length = recent.text.utf16.count, end = commit.range.location + commit.range.length
-            if end >= length {
-                recent.range = NSRange(location: end - length, length: length)
-                reconsideration = recent
-            }
+        return {
+            try await local.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
+                                    isComplete: separator != nil).text
         }
     }
 
-    /// The other pure-language reading when the model was unsure between it and its choice,
-    /// or when both readings are common words (so/내, go/해).
-    private func otherReading(of result: Decided, for word: Word) throws -> String? {
-        guard priorWordCorrectionEnabled,
-              Self.spaces(word.separator), let language = try language(of: result.text, raw: word.raw) else { return nil }
-        let korean = try HangulComposer.compose(word.raw)
-        let other = language == .english ? korean : word.raw
-        guard other != result.text, let probability = result.probabilities[other] else { return nil }
-        if result.confidence < Backfill.hold, probability >= Backfill.floor { return other }
-        let frequencies = try wordFrequencies ?? LocalModelService.wordFrequencies()
-        return (frequencies.english[word.raw.lowercased()] ?? 0) >= Backfill.englishZipf &&
-            (frequencies.korean[korean] ?? 0) >= Backfill.koreanZipf ? other : nil
-    }
-
-    private func language(of text: String, raw: String) throws -> Language? {
-        text == raw ? .english : text == (try HangulComposer.compose(raw)) ? .korean : nil
-    }
-
-    /// Mixed candidates have an English prefix; home을 provides English evidence for preceding words.
-    private func anchorLanguage(of text: String, raw: String) throws -> Language? {
-        if let first = text.first, first.isASCII, first.isLetter { return .english }
-        return try language(of: text, raw: raw)
-    }
-
-    private func recentMatchesCaret(_ recent: Reconsideration) -> Bool {
-        guard client.selectedRange() == NSRange(location: recent.range.location + recent.range.length, length: 0) else {
-            return false
-        }
-        var actual = NSRange(location: NSNotFound, length: 0)
-        return client.string(from: recent.range, actualRange: &actual) == recent.text && actual == recent.range
-    }
-
-    /// Language of the committed word right before the caret when only spaces follow it.
-    private func leftLanguage(in text: String) -> Language? {
-        let word = text.reversed().drop(while: { $0 == " " })
-            .prefix(while: { $0.isASCII ? $0.isLetter : Self.hangul($0) }).reversed()
-        guard !word.isEmpty else { return nil }
-        return word.contains(where: { !$0.isASCII }) ? .korean : .english
-    }
-
-    private static func spaces(_ separator: String) -> Bool { separator.allSatisfy { $0 == " " } }
-
-    private static func hangul(_ character: Character) -> Bool {
-        character.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x3163).contains($0.value) }
-    }
-
-    /// Korean readings switched in by an anchor must be syllables or emoticon jamo, not jamo runs like ㅞㅡ.
-    private static func readable(_ character: Character) -> Bool {
-        character.isASCII || "ㅋㅎㅠㅜㅡ".contains(character) ||
-            character.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) }
-    }
-
-    /// Commits queued words and any revised preceding words; right Command targets the last word.
-    private func commitWords(_ selected: [String], source: SelectionSource = .automaticOrMemory,
-                             replacing recent: Reconsideration? = nil) throws {
-        if let recent {
-            try pauseInput()
-            let count = recent.words.count
-            let current = Array(selected.dropFirst(count))
-            let currentWords = Array(words.prefix(current.count))
-            let committedText = zip(current, currentWords).map { $0 + $1.separator }.joined()
-            let allWords = recent.words + currentWords
-            let replacement = zip(selected, allWords).map { $0 + $1.separator }.joined()
-            let expected = recent.text + committedText
-            try commitWords(current, source: source)
-            guard let anchor = lastCommit else { throw SessionError("The anchor has no committed edit target.") }
-            let generation = inputGeneration
-            rewriteTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.inlineTask?.value
-                do {
-                    try Task.checkCancellation()
-                    guard self.active, self.inputGeneration == generation else { throw CancellationError() }
-                    let terminal = try await self.usesTerminalKeyReplacement()
-                    try self.checkInput(generation)
-                    let target: NSRange
-                    let payload: String
-                    let nativeEdit: NativeTerminalOwnership.Edit?
-                    if self.nativeTerminalClient {
-                        nativeEdit = try await self.prepareNativeTerminalEdit(expected)
-                        target = NSRange(location: NSNotFound, length: 0)
-                        payload = String(repeating: "\u{7f}", count: expected.count) + replacement
-                    } else {
-                        guard !terminal else { throw SessionError("Terminal edits have no host completion acknowledgement.") }
-                        nativeEdit = nil
-                        target = try await self.selectCommittedText(expected)
-                        payload = replacement
-                    }
-                    try Task.checkCancellation()
-                    guard self.active, self.inputGeneration == generation else { throw CancellationError() }
-                    self.client.insertText(payload, replacementRange: NSRange(location: NSNotFound, length: 0))
-                    try self.checkInput(generation)
-                    if let nativeEdit {
-                        try await nativeEdit.confirm(replacement)
-                        try self.checkInput(generation)
-                    }
-                    self.context = String((recent.before + replacement).suffix(120))
-                    self.contextSelection = self.client.selectedRange()
-                    let last = currentWords.last!
-                    self.lastCommit = Conversion(id: anchor.id, raw: last.raw, selected: current.last!, separator: last.separator,
-                        before: String((recent.before + zip(selected.dropLast(), allWords.dropLast()).map { $0 + $1.separator }.joined()).suffix(120)),
-                        range: target.location == NSNotFound ? target : NSRange(location: target.location + replacement.utf16.count - anchor.text.utf16.count, length: anchor.text.utf16.count), source: source)
-                    if !terminal {
-                        let confirmedEnd = try await self.confirmCommittedText(self.lastCommit!.text)
-                        try self.checkInput(generation)
-                        guard confirmedEnd == target.location + replacement.utf16.count else {
-                            throw SessionError("Committed rewrite ended at a different position.")
-                        }
-                    }
-                    self.contextSelection = self.client.selectedRange()
-                    // IMK and AX use different paragraph offsets. Keep IMK edit records in IMK coordinates.
-                    if let caret = self.contextSelection, caret.location != NSNotFound, caret.length == 0,
-                       caret.location >= anchor.text.utf16.count {
-                        self.lastCommit?.range = NSRange(location: caret.location - anchor.text.utf16.count,
-                                                        length: anchor.text.utf16.count)
-                    }
-                } catch {
-                    self.failAutomaticEdit(error, generation: generation)
-                    return
-                }
-                guard self.active, self.inputGeneration == generation else { return }
-                self.rewriteTask = nil
-                await self.drainBufferedEvents()
-            }
-            return
-        }
-        let count = selected.count
-        let committed = Array(words.prefix(count))
+    /// Commits the first queued word; right Command targets it afterwards.
+    private func commitWord(_ selected: String, source: SelectionSource = .automaticOrMemory) throws {
         let preceding = context
-        let texts = zip(selected, committed).map { $0 + $1.separator }
-        let text = texts.joined(), last = texts[texts.count - 1], word = committed[committed.count - 1]
         // Popup and IMK calls can synchronously suspend this session. Consume the
-        // queued words first so suspension cannot commit or remove them a second time.
-        words.removeFirst(count)
+        // queued word first so suspension cannot commit or remove it a second time.
+        let word = words.removeFirst()
+        let text = selected + word.separator
         onPreview?(nil)
         let terminalMarkedRange = hostBundleID == "com.apple.Terminal" ? client.markedRange() : nil
         try insertPending(text)
-        let before = String((preceding + texts.dropLast().joined()).suffix(120))
         context = String((preceding + text).suffix(120))
         let selection = client.selectedRange()
         contextSelection = selection
@@ -1110,26 +820,22 @@ final class CompositionSession {
         if let marked = terminalMarkedRange {
             // Terminal reports the former marked start after insertText, before its PTY has echoed the commit.
             if marked.location != NSNotFound {
-                committedRange = NSRange(location: marked.location + text.utf16.count - last.utf16.count,
-                                         length: last.utf16.count)
+                committedRange = NSRange(location: marked.location, length: text.utf16.count)
             }
         } else if selection.location != NSNotFound, selection.length == 0,
-           selection.location >= last.utf16.count {
+           selection.location >= text.utf16.count {
             // The host may rebase its text storage while ending marked composition.
-            committedRange = NSRange(location: selection.location - last.utf16.count, length: last.utf16.count)
+            committedRange = NSRange(location: selection.location - text.utf16.count, length: text.utf16.count)
         }
-        lastCommit = Conversion(id: word.id, raw: word.raw, selected: selected.last!, separator: word.separator,
-                                before: before, range: committedRange, source: source)
-        for (text, word) in zip(selected, committed) {
-            recordTraining(.word, id: word.id, raw: word.raw, selected: text) {
-                $0.separator = word.separator
-                $0.source = source == .automaticOrMemory ? "model" : source == .inlinePreview ? "preview-setting" : "manual"
-            }
-            let chosenBy: StaticString = source == .automaticOrMemory ? "model-or-correction" : source == .inlinePreview ? "preview-setting" : "manual"
-            DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(text), source: chosenBy)
-            UsageStats.shared.recordWord(korean: UsageStats.isKorean(text), automatic: source == .automaticOrMemory,
-                                         app: statsApp)
+        lastCommit = Conversion(id: word.id, raw: word.raw, selected: selected, separator: word.separator,
+                                before: String(preceding.suffix(120)), range: committedRange, source: source)
+        recordTraining(.word, id: word.id, raw: word.raw, selected: selected) {
+            $0.separator = word.separator
+            $0.source = source == .automaticOrMemory ? "model" : source == .inlinePreview ? "preview-setting" : "manual"
         }
+        let chosenBy: StaticString = source == .automaticOrMemory ? "model-or-correction" : source == .inlinePreview ? "preview-setting" : "manual"
+        DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(selected), source: chosenBy)
+        UsageStats.shared.recordWord(korean: UsageStats.isKorean(selected), automatic: source == .automaticOrMemory, app: statsApp)
         if committedRange.location == NSNotFound {
             logDiagnostic("commit_complete_without_edit_target")
         }
@@ -1190,7 +896,7 @@ final class CompositionSession {
             }
             guard self.active, self.inputGeneration == generation else { return }
             self.inlineTask = nil
-            if self.rewriteTask == nil {
+            if self.recoveryTask == nil {
                 // Do not schedule another identical native append merely to refresh the model request.
                 self.beginRequest()
                 self.requestLivePreview()
@@ -1215,9 +921,9 @@ final class CompositionSession {
         // Discard the failed edit while keeping both input queues in their original order.
         resetInlineEdit()
         let recoveryGeneration = inputGeneration
-        rewriteTask = Task { @MainActor [weak self] in
+        recoveryTask = Task { @MainActor [weak self] in
             guard let self, self.active, self.inputGeneration == recoveryGeneration else { return }
-            self.rewriteTask = nil
+            self.recoveryTask = nil
             await self.drainBufferedEvents()
         }
         report(error, committedEdit: true)
@@ -1233,49 +939,17 @@ final class CompositionSession {
         inputGeneration += 1
         cancelLivePreview()
         inlineTask?.cancel()
-        rewriteTask?.cancel()
+        recoveryTask?.cancel()
         inlineTask = nil
-        rewriteTask = nil
+        recoveryTask = nil
         drainingEvents = false
         raw = ""
         words.removeAll()
-        reconsideration = nil
         lastCommit = nil
         context = ""
         contextSelection = nil
         feedback = nil
         inlineComposition.adoptCommitted("")
-    }
-
-    private func confirmRecentCommit() {
-        guard let commit = lastCommit else { return }
-        do { try pauseInput() }
-        catch {
-            reconsideration = nil
-            report(error)
-            CommittedInputEvents.shared.cancel(owner: diagnosticID)
-            return
-        }
-        let expected = commit.text
-        let generation = inputGeneration
-        rewriteTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try self.checkInput(generation)
-                let end = try await self.confirmCommittedText(expected)
-                try self.checkInput(generation)
-                self.lastCommit?.range = NSRange(location: end - commit.text.utf16.count, length: commit.text.utf16.count)
-                if let recent = self.reconsideration {
-                    self.reconsideration?.range = NSRange(location: end - recent.text.utf16.count, length: recent.text.utf16.count)
-                }
-                self.contextSelection = self.client.selectedRange()
-            } catch {
-                self.failAutomaticEdit(error, generation: generation)
-                return
-            }
-            self.rewriteTask = nil
-            await self.drainBufferedEvents()
-        }
     }
 
     private func drainBufferedEvents() async {
@@ -1284,22 +958,18 @@ final class CompositionSession {
         defer {
             if inputGeneration == generation {
                 drainingEvents = false
-                if rewriteTask == nil, inlineTask == nil, bufferedEvents.isEmpty {
+                if recoveryTask == nil, inlineTask == nil, bufferedEvents.isEmpty {
                     CommittedInputEvents.shared.release(owner: diagnosticID)
                 }
             }
         }
         guard active else { bufferedEvents.removeAll(); return }
-        while active, inputGeneration == generation, rewriteTask == nil, inlineTask == nil, !bufferedEvents.isEmpty {
+        while active, inputGeneration == generation, recoveryTask == nil, inlineTask == nil, !bufferedEvents.isEmpty {
             let event = bufferedEvents.removeFirst()
             if !handleNow(event) {
                 do {
                     try await forwardHostEvent(event)
                     try checkInput(generation)
-                    if event.keyCode == 51, reconsideration != nil {
-                        confirmRecentCommit()
-                        return
-                    }
                 }
                 catch {
                     guard inputGeneration == generation else { return }
@@ -1312,7 +982,7 @@ final class CompositionSession {
     }
 
     private func pauseInput() throws {
-        guard committedTextEdits, (PriorWordCorrectionSettings.enabled(in: previewDefaults) || liveDetectionEnabled),
+        guard committedTextEdits, liveDetectionEnabled,
               let hostBundleID, CommittedTextSelection.isTrusted else { return }
         try CommittedInputEvents.shared.pause(owner: diagnosticID, hostBundleID: hostBundleID)
     }

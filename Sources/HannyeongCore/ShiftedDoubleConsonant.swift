@@ -44,8 +44,8 @@ public enum ShiftedDoubleConsonant {
 }
 
 extension LocalDecisionClient {
-    /// Korean sentences are full of acronyms, so one says nothing about the words around it: high enough
-    /// to stand (`DirectBackfill.hold`), too low to rewrite its neighbours (`DirectBackfill.anchor`).
+    /// Korean sentences are full of acronyms, so one says nothing about the words around it: too low to
+    /// show which language is being typed (`DirectReading.confirming`).
     static let acronymConfidence = 0.9
 
     /// The reading of `raw` by candidate text. The lexicon and the model read the keys of

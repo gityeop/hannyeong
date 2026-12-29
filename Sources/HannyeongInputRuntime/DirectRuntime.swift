@@ -49,19 +49,19 @@ actor DirectRuntime {
     func decide(_ request: DirectSession.Snapshot) async throws -> DirectSession.Decision {
         if let text = request.manualText {
             DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(text), source: "manual")
-            return .boundary(.init(text: text, replacement: nil, next: nil, basis: .init(source: "manual")))
+            return .boundary(.init(text: text, basis: .init(source: "manual")))
         }
         if reloadCorrections { try reloadMemory() }
         if let part = request.fixed.last {
             let reading = try await readingAfter(part, of: request)
             guard request.separator != nil else { return .live(reading) }
             DiagnosticLog.shared.recordWord(korean: UsageStats.isKorean(reading.text), source: "manual")
-            return .boundary(.init(text: reading.text, replacement: nil, next: nil, basis: .init(source: "manual")))
+            return .boundary(.init(text: reading.text, basis: .init(source: "manual")))
         }
         let candidates = try CandidateBuilder.candidates(for: request.raw, includeSplits: true)
         let current = try await reading(raw: request.raw, before: request.before, candidates: candidates,
                                         separator: request.separator, allowsEntity: true)
-        guard let separator = request.separator else {
+        guard request.separator != nil else {
             var projection = try DirectSession.Projection(text: current.reading.text, raw: request.raw)
             projection.learned = current.learned?.changed
             return .live(projection)
@@ -74,22 +74,13 @@ actor DirectRuntime {
         if current.learned?.changed == true { DiagnosticLog.shared.record("learned-words", ["state": "changed-reading"]) }
         let scores = current.learned?.scores ?? current.reading.probabilities
         // One certain reading from the model's path is the lexicon's, not the model's.
-        let basis = DirectBackfill.Basis(source: "\(current.source)" == "model" && scores.count == 1 ? "lexicon" : "\(current.source)",
+        let basis = DirectResolution.Basis(source: "\(current.source)" == "model" && scores.count == 1 ? "lexicon" : "\(current.source)",
             score: scores[current.reading.text], englishScore: scores[request.raw],
             koreanScore: scores[candidates.first { $0.splitIndex == nil && $0.text != request.raw }?.text ?? ""],
             learned: current.learned?.changed)
-        guard request.backfillEnabled, !current.locksSpelling else {
-            return .boundary(.init(text: current.reading.text, replacement: nil, next: nil, basis: basis))
-        }
-        let alternate: DirectBackfill.Reading?
-        if let recent = request.recent {
-            alternate = try await reading(raw: request.raw, before: recent.alternateContext, candidates: candidates,
-                                          separator: separator, allowsEntity: false).reading
-        } else { alternate = nil }
-        var resolution = try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator),
-            before: request.before, previous: request.recent, decided: current.reading, alternate: alternate, frequencies: frequencies)
-        resolution.basis = basis
-        return .boundary(resolution)
+        // A registered name says nothing about the language of the next word.
+        let language = try current.locksSpelling ? nil : current.reading.confirmedLanguage(raw: request.raw)
+        return .boundary(.init(text: current.reading.text, confirmedLanguage: language, basis: basis))
     }
 
     /// Reads the letters typed after the part of a word that right Command switched, with that part as context.
@@ -118,7 +109,7 @@ actor DirectRuntime {
     }
 
     private func reading(raw: String, before: String, candidates: [Candidate], separator: String?,
-                         allowsEntity: Bool, appliesLearned: Bool = true) async throws -> (reading: DirectBackfill.Reading, locksSpelling: Bool, source: StaticString, learned: LearnedEffect?) {
+                         allowsEntity: Bool, appliesLearned: Bool = true) async throws -> (reading: DirectReading, locksSpelling: Bool, source: StaticString, learned: LearnedEffect?) {
         if let preferred = memory.preferred(raw: raw, before: before) {
             guard candidates.contains(where: { $0.text == preferred }) else {
                 throw DirectFailure(detail: "The saved correction is not a valid direct-input candidate.")
@@ -149,7 +140,7 @@ actor DirectRuntime {
 
     private func learnedReading(raw: String, before: String, candidates: [Candidate],
                                 decision: (text: String, probabilities: [String: Double]))
-        async throws -> (reading: DirectBackfill.Reading, effect: LearnedEffect)? {
+        async throws -> (reading: DirectReading, effect: LearnedEffect)? {
         guard let learned, var word = learned.word(raw), let korean = Self.koreanReading(raw, candidates) else { return nil }
         if word.modelID != learned.modelID {
             guard let gap = try await gapWithoutContext(raw: raw, candidates: candidates),
@@ -160,11 +151,11 @@ actor DirectRuntime {
                                       probabilities: decision.probabilities) else { return nil }
         let effect = LearnedEffect(changed: text != decision.text, scores: decision.probabilities)
         let leansHere = (text == raw) == (word.count > 0)
-        guard effect.changed || (leansHere && decision.probabilities[text]! < DirectBackfill.hold) else {
+        guard effect.changed || (leansHere && decision.probabilities[text]! < DirectReading.hold) else {
             return (.init(text: text, probabilities: decision.probabilities), effect)
         }
-        // A word the user already corrected is not reopened by the next word, and says nothing about its neighbours.
-        return (.init(text: text, probabilities: [text: DirectBackfill.hold]), effect)
+        // A word the user already corrected says nothing about the language of the next word.
+        return (.init(text: text, probabilities: [text: DirectReading.hold]), effect)
     }
 
     private func gapWithoutContext(raw: String, candidates: [Candidate]) async throws -> Double? {

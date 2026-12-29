@@ -5,7 +5,7 @@ import HannyeongCore
 /// The app reads rule-lexicon.json from its bundle; harnesses run from the repository root.
 private let ruleLexicon = try! WordFrequencies.load(URL(fileURLWithPath: ".build/dependencies/rule-lexicon.json"))
 
-/// Rewrites committed words without retaining a multi-word marked composition.
+/// Commits each word on its own; words already committed are never rewritten.
 @MainActor
 private final class Fixture {
     let view = NativeTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 360))
@@ -15,8 +15,7 @@ private final class Fixture {
     var selectionAttempts = 0
     var selectionError: Error?
 
-    init(prefix: String, store: CorrectionStore, local: LocalDecisionClient,
-         axParagraphOffset: Int = 0,
+    init(prefix: String, store: CorrectionStore, local: LocalDecisionClient, live: Bool = false,
          defaults: UserDefaults = .standard,
          onPreview: ((String?) -> Void)? = nil) {
         view.isRichText = false
@@ -25,7 +24,7 @@ private final class Fixture {
         client.view = view
         session = CompositionSession(client: client, corrections: store, localClient: local, wordFrequencies: ruleLexicon,
                                      previewDefaults: defaults,
-                                     liveDetectionOverride: false,
+                                     liveDetectionOverride: live,
                                      selectCommittedText: { [view, weak self] expected in
                                          self?.selectionAttempts += 1
                                          if let error = self?.selectionError { throw error }
@@ -37,14 +36,14 @@ private final class Fixture {
                                          guard view.selectCommittedText(in: range, expected: expected) else {
                                              throw LocalDecisionError(detail: "Native committed selection text changed")
                                          }
-                                         return NSRange(location: range.location - axParagraphOffset, length: range.length)
+                                         return range
                                      }, confirmCommittedText: { [view] expected in
                                          let end = view.selectedRange().location
                                          guard end >= expected.utf16.count,
                                                (view.string as NSString).substring(with: NSRange(location: end - expected.utf16.count, length: expected.utf16.count)) == expected else {
                                              throw LocalDecisionError(detail: "Native commit suffix differs")
                                          }
-                                         return end - axParagraphOffset
+                                         return end
                                      }, forwardHostEvent: { [view] event in view.applyHostEvent(event) },
                                      onPreview: onPreview) { [weak self] error in
             self?.errors.append(error)
@@ -169,7 +168,7 @@ private struct BackfillQA {
                             else if CommandLine.arguments.contains("--registered-entities-only") { "registered entities" }
                             else if CommandLine.arguments.contains("--acronyms-only") { "acronyms" }
                             else if CommandLine.arguments.contains("--canvas-only") { "canvas editors" }
-                            else { "committed-word backfill" }
+                            else { "committed words" }
                 print("PASS \(scope) native session")
                 exit(0)
             } catch {
@@ -203,30 +202,30 @@ private struct BackfillQA {
             guard condition else { throw LocalDecisionError(detail: name) }
             log.append(name)
         }
-        try require(PriorWordCorrectionSettings.enabled(in: defaults), "priorCorrectionDefaultsToEnabled")
         if CommandLine.arguments.contains("--recovery-only") {
-            let failed = Fixture(prefix: "", store: store, local: local, defaults: defaults)
+            // Live detection shows the keys as typed until the word is decided, then replaces them.
+            let failed = Fixture(prefix: "", store: store, local: local, live: true, defaults: defaults)
             failed.selectionError = CommittedTextSelection.Failure.accessibility("committed text", .parameterizedAttributeUnsupported)
-            failed.type("to go home ")
+            failed.type("dkssud ")
             failed.type("hello ")
             failed.key("\r", code: 36, flags: .shift)
-            failed.type("dkssud ")
+            failed.type("again ")
             try await failed.expectError()
             try require(failed.errors.count == 1 && failed.errors.first?.localizedDescription == failed.selectionError?.localizedDescription,
-                        "rewriteFailureReportsTheOriginalErrorOnce")
+                        "replacementFailureReportsTheOriginalErrorOnce")
             failed.errors.removeAll()
             try await failed.settle()
-            try expect(failed, "새 해 home hello \n안녕 ", "failedRewriteDrainsQueuedTextInOrder")
+            try expect(failed, "dkssudhello \nagain ", "failedReplacementDrainsQueuedTextInOrder")
             try require(failed.view.returnEvents == 1 && failed.view.lastReturnModifiers == NSEvent.ModifierFlags.shift.rawValue,
-                        "failedRewriteForwardsShiftReturnOnce")
-            try require(failed.selectionAttempts == 1, "failedRewriteIsNotRetried")
+                        "failedReplacementForwardsShiftReturnOnce")
+            try require(failed.selectionAttempts == 1, "failedReplacementIsNotRetried")
 
-            let cancelled = Fixture(prefix: "", store: store, local: local, defaults: defaults)
+            let cancelled = Fixture(prefix: "", store: store, local: local, live: true, defaults: defaults)
             cancelled.selectionError = CancellationError()
-            cancelled.type("to go home ")
+            cancelled.type("dkssud ")
             cancelled.type("hello ")
             try await cancelled.settle()
-            try expect(cancelled, "새 해 home ", "cancelledRewriteDoesNotForwardQueuedKeys")
+            try expect(cancelled, "dkssud", "cancelledReplacementDoesNotForwardQueuedKeys")
             return log
         }
         for app in ["com.apple.iWork.Keynote", "com.apple.freeform"] {
@@ -252,7 +251,6 @@ private struct BackfillQA {
             canvas.type("k.")
             try await canvas.settle()
             try require(canvas.view.string == "안녕\n가." && !canvas.view.hasMarkedText(), "\(app) commits before punctuation")
-            // "to go home" rewrites its first words where committed text can be edited.
             canvas.view.string = ""
             canvas.type("to go home ")
             try await canvas.settle()
@@ -326,7 +324,6 @@ private struct BackfillQA {
             try expect(userFixture, expected + " ", "IMK user entity \(raw)")
         }
 
-        defaults.set(false, forKey: PriorWordCorrectionSettings.enabledKey)
         try await appendUserInput("codexrk")
         try settings.save("codex")
         try await appendUserInput("codexrk", expecting: "codex가")
@@ -352,9 +349,6 @@ private struct BackfillQA {
         try require(try userStore.load().entries == corrections, "Entity edits changed saved corrections")
         if CommandLine.arguments.contains("--registered-entities-only") { return log }
 
-        defaults.set(false, forKey: PriorWordCorrectionSettings.enabledKey)
-        try require(!PriorWordCorrectionSettings.enabled(in: UserDefaults(suiteName: suite)!), "priorCorrectionDisabledPersists")
-
         // A not-yet-reflected Chromium range must keep the existing bounded wait alive.
         try require(try !CommittedTextSelection.committedTextMatches(status: .noValue, text: nil, expected: "새 해 home "),
                     "transientMissingAXRangeWaits")
@@ -369,56 +363,33 @@ private struct BackfillQA {
             log.append("unsupportedAXRangeStillFails")
         }
 
-        let disabled = Fixture(prefix: "", store: store, local: local, defaults: defaults)
-        disabled.type("to go home ")
-        try await disabled.settle()
-        try expect(disabled, "새 해 home ", "disabledKeepsPriorWords")
-        disabled.key("", code: 51)
-        disabled.key(" ")
-        disabled.type("dkssud")
-        disabled.key("\r", code: 36)
-        try await disabled.settle()
-        try expect(disabled, "새 해 home 안녕\n", "disabledPreservesBackspaceSpaceReturnAndCurrentConversion")
-        try require(disabled.selectionAttempts == 0, "disabledNeverSelectsCommittedText")
+        // Versions up to 0.4.36 kept a switch for rewriting earlier words. Its saved value changes nothing now.
+        for saved in [nil, true, false] as [Bool?] {
+            defaults.set(saved, forKey: "composition.priorWordCorrectionEnabled")
+            for (keys, expected) in [("so todo list qhk ", "내 todo list 봐 "), ("to go home ", "새 해 home "), ("to go homedmf ", "새 해 home을 ")] {
+                let fixture = Fixture(prefix: "", store: store, local: local, defaults: defaults)
+                fixture.type(keys)
+                try require(!fixture.session.hasPendingRewrite, "A finished word holds the keys after it")
+                try await fixture.settle()
+                try expect(fixture, expected, "earlierWordsStay saved=\(saved.map(String.init) ?? "none")")
+                try require(fixture.selectionAttempts == 0, "committedTextIsNeverSelected")
+            }
+        }
+        defaults.removeObject(forKey: "composition.priorWordCorrectionEnabled")
 
-        disabled.type("dkssud")
-        disabled.session.toggleLanguage()
-        try expect(disabled, "새 해 home 안녕\ndkssud", "manualToggleWorksWhenDisabled")
-        disabled.session.toggleLanguage()
-        try expect(disabled, "새 해 home 안녕\n안녕", "manualToggleRestoresWhenDisabled")
-
-        defaults.set(true, forKey: PriorWordCorrectionSettings.enabledKey)
-        let live = Fixture(prefix: "", store: store, local: local, defaults: defaults)
-        live.type("to go ")
-        defaults.set(false, forKey: PriorWordCorrectionSettings.enabledKey)
-        live.type("home ")
-        try await live.settle()
-        try expect(live, "새 해 home ", "disablingClearsRetainedPriorWords")
-        try require(live.selectionAttempts == 0, "liveDisableDoesNotRewrite")
-        defaults.set(true, forKey: PriorWordCorrectionSettings.enabledKey)
-        let enabled = Fixture(prefix: "", store: store, local: local, defaults: defaults)
-        enabled.type("to go home ")
-        try await enabled.settle()
-        try expect(enabled, "to go home ", "reenabledPriorCorrectionWorks")
-        try require(enabled.selectionAttempts == 1, "enabledUsesCommittedSelection")
-
-        let failed = Fixture(prefix: "", store: store, local: local, defaults: defaults)
-        failed.selectionError = CommittedTextSelection.Failure.accessibility("committed text", .parameterizedAttributeUnsupported)
-        failed.type("to go home ")
-        // Following physical events are buffered while the attempted rewrite runs.
-        failed.type("hello ")
-        try await failed.expectError()
-        for _ in 0..<100 where failed.session.hasPendingRewrite { try await Task.sleep(for: .milliseconds(10)) }
-        try expect(failed, "새 해 home hello ", "failedRewritePreservesAndDrainsTyping")
-        try require(failed.errors.count == 1 && failed.errors.first?.localizedDescription == failed.selectionError?.localizedDescription,
-                    "rewriteFailureReportsTheOriginalErrorOnce")
-        defaults.set(false, forKey: PriorWordCorrectionSettings.enabledKey)
-        failed.errors.removeAll()
-        failed.type("to go home ")
-        try await failed.settle()
-        try require(failed.selectionAttempts == 1 && failed.errors.isEmpty, "disableAfterFailureStopsRepeatedCorrectionErrors")
-
-        if CommandLine.arguments.contains("--issue-4-only") { return log }
+        let edited = Fixture(prefix: "", store: store, local: local, defaults: defaults)
+        edited.type("to go home ")
+        edited.key("", code: 51)
+        edited.key(" ")
+        edited.type("dkssud")
+        edited.key("\r", code: 36)
+        try await edited.settle()
+        try expect(edited, "새 해 home 안녕\n", "backspaceSpaceReturnAndCurrentConversion")
+        edited.type("dkssud")
+        edited.session.toggleLanguage()
+        try expect(edited, "새 해 home 안녕\ndkssud", "manualToggle")
+        edited.session.toggleLanguage()
+        try expect(edited, "새 해 home 안녕\n안녕", "manualToggleRestores")
 
         // Hiding the real popup can reenter IMK and suspend the session during commit.
         var suspendOnHide = false
@@ -435,60 +406,31 @@ private struct BackfillQA {
         try expect(suspended, "안녕 ", "suspendWhileHidingPreview")
         suspended = nil
 
-        // Ordinary ambiguous words must not wait for an AX confirmation before the next key.
-        let immediate = Fixture(prefix: "", store: store, local: local)
-        immediate.type("to ")
-        guard !immediate.session.hasPendingRewrite else {
-            throw LocalDecisionError(detail: "Ordinary word commitment holds subsequent typing for AX confirmation")
-        }
-        immediate.type("go ")
-        guard !immediate.session.hasPendingRewrite else {
-            throw LocalDecisionError(detail: "Retaining preceding words holds subsequent typing for AX confirmation")
-        }
-        try expect(immediate, "새 해 ", "ordinaryWordsDoNotPauseTyping")
-        immediate.type("home ")
-        try await immediate.settle()
-        try expect(immediate, "to go home ", "immediateWordsStillBackfill")
-
-        // Chromium paragraph boundaries have different offsets in IMK and AX.
         let paragraphPrefix = "문단 하나.\n문단 둘.\n"
-        let paragraphs = Fixture(prefix: paragraphPrefix, store: store, local: local, axParagraphOffset: 2)
+        let paragraphs = Fixture(prefix: paragraphPrefix, store: store, local: local)
         paragraphs.type("to go home ")
         try await paragraphs.settle()
-        try expect(paragraphs, paragraphPrefix + "to go home ", "paragraphCoordinateRewrite")
+        try expect(paragraphs, paragraphPrefix + "새 해 home ", "wordsAfterParagraphs")
         paragraphs.session.toggleLanguage()
-        try expect(paragraphs, paragraphPrefix + "to go ㅙㅡㄷ ", "paragraphCoordinateToggle")
+        try expect(paragraphs, paragraphPrefix + "새 해 ㅙㅡㄷ ", "toggleAfterParagraphs")
         paragraphs.session.toggleLanguage()
-        try expect(paragraphs, paragraphPrefix + "to go home ", "paragraphCoordinateToggleBack")
+        try expect(paragraphs, paragraphPrefix + "새 해 home ", "toggleBackAfterParagraphs")
 
         // Space-separated words, including fast typing while inference is pending.
         let cases: [(String, String, String)] = [
-            ("reportedSentenceMiddle", "wlrma cjfja dlfjgrp clekrk to go home gkaus ", "지금 처럼 이렇게 치다가 to go home 하면 "),
-            ("backfill", "to go home ", "to go home "),
-            ("repeatedWord", "to go go home ", "to go go home "),
-            ("repeatedGo", "go go go home ", "go go go home "),
-            ("repeatedGoMixed", "go go go homedmf ", "go go go home을 "),
-            ("mixedAnchor", "to go homedmf ", "to go home을 "),
-            ("mixedAnchorLocation", "to go homedptj ", "to go home에서 "),
-            ("koreanContext", "wlrma to go home ", "지금 to go home "),
-            ("koreanContextRepeatedWord", "wlrma to go go home ", "지금 to go go home "),
-            ("koreanContextMixed", "wlrma to go homedmf ", "지금 to go home을 "),
-            ("koreanPairKept", "wlrma to go rPghlrdmf ", "지금 새 해 계획을 "),
-            ("sentenceInitialPair", "did you see ", "did you see "),
-            ("koreanThenEnglishKept", "dhsmf to review ghkrdlsgoTdj ", "오늘 새 review 확인했어 "),
-            ("englishBetweenKoreanKept", "rmfja so npm aksemfdjTdj ", "그럼 내 npm 만들었어 "),
+            ("koreanThenEnglish", "wlrma cjfja dlfjgrp clekrk todo list gkaus ", "지금 처럼 이렇게 치다가 todo list 하면 "),
+            ("koreanPair", "wlrma to go rPghlrdmf ", "지금 새 해 계획을 "),
+            ("koreanEnglishKorean", "dhsmf to review ghkrdlsgoTdj ", "오늘 새 review 확인했어 "),
+            ("englishBetweenKorean", "rmfja so npm aksemfdjTdj ", "그럼 내 npm 만들었어 "),
             ("koreanSentence", "togo qhr aksgdl qkedk ", "새해 복 많이 받아 "),
-            ("englishToKorean", "dnjsgksms tor rmfmtdl ", "원하는 색 그릇이 "),
-            // Sentence-initial words the model is sure of, held because both readings are common words.
-            ("frequentSo", "so do it now ", "so do it now "),
-            ("frequentGo", "go to bed ", "go to bed "),
-            ("frequentSoWhat", "so what do you think ", "so what do you think "),
-            ("frequentKoreanKept", "so rjdi rmrj ", "내 거야 그거 "),
-            ("frequentKoreanVerbKept", "go qhfrp ", "해 볼게 "),
-            ("frequentKoreanThenEnglishKept", "to branch aksemfdjTdj ", "새 branch 만들었어 "),
-            ("frequentKoreanThenMixedKept", "to branchfmf aksemfdjTdj ", "새 branch를 만들었어 "),
-            ("koreanContextSingleMixedKept", "wlrma to branchfmf aksemfdjTdj ", "지금 새 branch를 만들었어 "),
-            ("frequentKoreanMacbookKept", "so macbook djel dlTwl ", "내 macbook 어디 있지 "),
+            // Both readings of the first word are common, and the English words after it leave it alone.
+            ("koreanThenTwoEnglishWords", "so todo list qhk ", "내 todo list 봐 "),
+            ("koreanBeforeKorean", "so rjdi rmrj ", "내 거야 그거 "),
+            ("koreanVerb", "go qhfrp ", "해 볼게 "),
+            ("koreanThenOneEnglishWord", "to branch aksemfdjTdj ", "새 branch 만들었어 "),
+            ("koreanThenMixed", "to branchfmf aksemfdjTdj ", "새 branch를 만들었어 "),
+            ("koreanContextSingleMixed", "wlrma to branchfmf aksemfdjTdj ", "지금 새 branch를 만들었어 "),
+            ("koreanMacbook", "so macbook djel dlTwl ", "내 macbook 어디 있지 "),
         ]
         for mode in 0..<3 {
             for (name, keys, expected) in cases {
@@ -510,13 +452,13 @@ private struct BackfillQA {
             try await Task.sleep(for: .milliseconds(15))
         }
         try await continuous.settle()
-        try expect(continuous, "to go home을 ", "continuous15msHiddenMarkedLocation")
-        // Return ends the composition with the anchor decided synchronously.
+        try expect(continuous, "새 해 home을 ", "continuous15msHiddenMarkedLocation")
+        // Return decides the last word before the host sees it.
         let enter = Fixture(prefix: "", store: store, local: local)
         enter.type("to go home")
         enter.key("\r", code: 36)
         try await enter.settle()
-        try expect(enter, "to go home\n", "returnBackfill")
+        try expect(enter, "새 해 home\n", "returnCommitsLastWord")
         // Earlier words are ordinary committed text while only the current word is marked.
         let held = Fixture(prefix: "", store: store, local: local)
         held.view.commitsOnlyMarkedText = true
@@ -534,59 +476,12 @@ private struct BackfillQA {
         }
         held.key(" ")
         try await held.settle()
-        try expect(held, "to go home ", "backfillAfterCurrentWordEdit")
-        // Right Command after a rewrite toggles only the last word, then restores it.
+        try expect(held, "새 해 home ", "currentWordEdit")
+        // Right Command toggles only the last word, then restores it.
         held.session.toggleLanguage()
-        try expect(held, "to go ㅙㅡㄷ ", "toggleAnchor")
+        try expect(held, "새 해 ㅙㅡㄷ ", "toggleLastWord")
         held.session.toggleLanguage()
-        try expect(held, "to go home ", "toggleAnchorBack")
-
-        let entered = Fixture(prefix: "", store: store, local: local)
-        entered.view.commitsOnlyMarkedText = true
-        entered.type("to ")
-        try await entered.settle()
-        entered.type("go ")
-        try await entered.settle()
-        entered.type("home")
-        entered.key("\r", code: 36)
-        try await entered.settle()
-        try expect(entered, "to go home\n", "returnAfterCommittedWords")
-
-        let emoji = Fixture(prefix: "🙂 ", store: store, local: local)
-        emoji.view.commitsOnlyMarkedText = true
-        for word in ["to ", "go ", "home "] {
-            emoji.type(word)
-            try await emoji.settle()
-        }
-        try expect(emoji, "🙂 to go home ", "utf16ReplacementRange")
-
-        let spaced = Fixture(prefix: "", store: store, local: local)
-        spaced.view.commitsOnlyMarkedText = true
-        spaced.type("to ")
-        try await spaced.settle()
-        spaced.key(" ")
-        spaced.type("go home ")
-        try await spaced.settle()
-        try expect(spaced, "to  go home ", "extraSpacePreserved")
-
-        let respaced = Fixture(prefix: "", store: store, local: local)
-        respaced.view.commitsOnlyMarkedText = true
-        respaced.type("to go ")
-        try await respaced.settle()
-        respaced.key("", code: 51)
-        respaced.key(" ")
-        respaced.type("home ")
-        try await respaced.settle()
-        try expect(respaced, "to go home ", "deleteAndRetypeSpace")
-
-        let editedGo = Fixture(prefix: "", store: store, local: local)
-        editedGo.type("to ")
-        try await editedGo.settle()
-        editedGo.type("go")
-        editedGo.key("", code: 51)
-        editedGo.type(" home ")
-        try await editedGo.settle()
-        try expect(editedGo, "to g home ", "editCurrentGo")
+        try expect(held, "새 해 home ", "toggleLastWordBack")
 
         let hostCommits = Fixture(prefix: "", store: store, local: local)
         hostCommits.view.commitsOnlyMarkedText = true
@@ -597,31 +492,7 @@ private struct BackfillQA {
             hostCommits.session.suspend()
             hostCommits.session.resume()
         }
-        try expect(hostCommits, "to go go home ", "hostCommitBetweenWords")
-
-        let returned = Fixture(prefix: "", store: store, local: local)
-        returned.view.commitsOnlyMarkedText = true
-        returned.type("to go ")
-        try await returned.settle()
-        let end = returned.view.string.utf16.count
-        returned.key("", code: 123)
-        returned.view.setSelectedRange(NSRange(location: end - 1, length: 0))
-        returned.key("", code: 124)
-        returned.view.setSelectedRange(NSRange(location: end, length: 0))
-        returned.type("home ")
-        try await returned.settle()
-        try expect(returned, "to go home ", "returnToPhraseEnd")
-
-        let clickedBack = Fixture(prefix: "", store: store, local: local)
-        clickedBack.type("to go ")
-        try await clickedBack.settle()
-        clickedBack.session.commitPending()
-        clickedBack.view.setSelectedRange(NSRange(location: 0, length: 0))
-        clickedBack.session.commitPending()
-        clickedBack.view.setSelectedRange(NSRange(location: clickedBack.view.string.utf16.count, length: 0))
-        clickedBack.type("home ")
-        try await clickedBack.settle()
-        try expect(clickedBack, "to go home ", "clickAwayAndBack")
+        try expect(hostCommits, "새 해 해 home ", "hostCommitBetweenWords")
 
         // Typing at a different location must leave the earlier phrase alone.
         let moved = Fixture(prefix: "", store: store, local: local)
@@ -652,23 +523,6 @@ private struct BackfillQA {
         }
         log.append("savedLanguagePreserved")
 
-        // The host must expose the exact original text before an automatic rewrite.
-        for opaque in [false, true] {
-            let changed = Fixture(prefix: "", store: store, local: local)
-            changed.type("to go ")
-            try await changed.settle()
-            let prefix = opaque ? changed.view.string : "다 해 "
-            changed.view.string = prefix
-            changed.view.setSelectedRange(NSRange(location: prefix.utf16.count, length: 0))
-            changed.view.hidesSurroundingText = opaque
-            changed.type("home ")
-            try await changed.expectError()
-            guard changed.view.string.hasPrefix(prefix), !changed.view.string.contains("to go home") else {
-                throw LocalDecisionError(detail: "Unsafe replacement changed committed text")
-            }
-            changed.session.commitRaw()
-            log.append(opaque ? "opaqueHostRejected" : "changedTextRejected")
-        }
         return log
     }
 }

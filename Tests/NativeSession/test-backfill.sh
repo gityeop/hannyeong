@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 1 ]]; then
-    echo "usage: $0 <absolute local-runtime.json> [--issue-4-only|--registered-entities-only|--recovery-only|--acronyms-only|--canvas-only]" >&2
+    echo "usage: $0 <absolute local-runtime.json> [--registered-entities-only|--recovery-only|--acronyms-only|--canvas-only]" >&2
     exit 2
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
