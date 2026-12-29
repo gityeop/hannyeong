@@ -8,6 +8,7 @@ import HannyeongInputRuntime
 /// not applied (`SettingsPane.editsInPlace`); after that it composes here.
 /// iPhone Mirroring shows the iPhone's text field as a video frame (its focus is AXUnknown) and
 /// hands the Mac's input client to the iPhone only while a field is being edited there.
+/// Freeform edits its text boxes on a canvas like iWork's, with the same bare AXScrollArea focused.
 /// These hosts compose through the IMK client instead, without committed-text edits.
 @MainActor
 enum MarkedTextHost {
@@ -18,13 +19,15 @@ enum MarkedTextHost {
         "com.apple.Keynote", "com.apple.Pages", "com.apple.Numbers",
     ]
     private static let remoteScreenBundleIDs: Set<String> = ["com.apple.ScreenContinuity"]
+    /// Kept apart from the canvas editors, whose words the typing record takes without a confirmed field.
+    private static let boardBundleIDs: Set<String> = ["com.apple.freeform"]
     private enum Kind { case none, game, settingsPane }
     private static var kinds: [String: Kind] = [:]
 
     static func contains(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
         guard let bundleID else { return false }
         if gameBundleIDs.contains(bundleID) || canvasEditorBundleIDs.contains(bundleID) ||
-            remoteScreenBundleIDs.contains(bundleID) { return true }
+            remoteScreenBundleIDs.contains(bundleID) || boardBundleIDs.contains(bundleID) { return true }
         switch kind(bundleID, bundleURL) {
         case .none: return false
         case .game: return true
@@ -38,11 +41,11 @@ enum MarkedTextHost {
     }
 
     /// A System Settings pane field is an ordinary text field that deletes words itself, and so is
-    /// a field on the iPhone.
+    /// a field on the iPhone. Freeform's canvas deletes words itself too.
     static func deletesWords(_ bundleID: String?, bundleURL: (String) -> URL? = runningBundle) -> Bool {
         guard let bundleID else { return false }
         return canvasEditorBundleIDs.contains(bundleID) || remoteScreenBundleIDs.contains(bundleID) ||
-            kind(bundleID, bundleURL) == .settingsPane
+            boardBundleIDs.contains(bundleID) || kind(bundleID, bundleURL) == .settingsPane
     }
 
     private static func kind(_ bundleID: String, _ bundleURL: (String) -> URL?) -> Kind {

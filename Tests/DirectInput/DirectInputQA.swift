@@ -546,6 +546,7 @@ struct DirectInputQA {
                 try await webTerminalChecks()
                 try await settingsPaneChecks()
                 try remoteScreenChecks()
+                try await freeformChecks()
                 try await failedInspectionChecks()
                 try await busyFieldChecks()
                 try await firstWordChecks()
@@ -2320,6 +2321,7 @@ struct DirectInputQA {
         try await savePanelFocusChecks()
         try await settingsPaneChecks()
         try remoteScreenChecks()
+        try await freeformChecks()
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
         try await webTerminalChecks()
@@ -3424,6 +3426,36 @@ struct DirectInputQA {
                     !MarkedTextHost.contains("com.apple.ScreenSharing", bundleURL: { _ in nil }),
                     "Another app left direct input")
         print("PASS iPhone Mirroring composes through its input client; other apps keep direct input")
+    }
+
+    /// Freeform edits a text box on its canvas, like iWork: the focused element is a bare AXScrollArea,
+    /// so direct input finds no text field and passes every key through as ABC (PER-88).
+    @MainActor static func freeformChecks() async throws {
+        let h = Harness()
+        h.input.enableForQA()
+        let pid = h.pid
+        var routeUpdates: [Bool] = []
+        let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+            if known { routeUpdates.append(target != nil) }
+            h.input.updateRoute(target, known: known)
+        }
+        h.routeMonitor = monitor
+        defer { monitor.stop(); h.routeMonitor = nil }
+        monitor.startForQA { .init(pid: pid, target: nil, blocked: .notTextField(role: kAXScrollAreaRole)) }
+        for _ in 0..<1500 where routeUpdates.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        h.type("dkssud")
+        try require(routeUpdates == [false] && h.text == "dkssud" && h.outputEventCount == 0 && h.requests.isEmpty &&
+                    "\(h.input.keyState)" == "no-text-route" && "\(monitor.routeCode)" == "not-a-text-field",
+                    "Direct input did not leave a canvas as typed: \(h.text)")
+
+        let freeform = "com.apple.freeform"
+        let app = URL(fileURLWithPath: "/System/Applications/Freeform.app")
+        try require(MarkedTextHost.contains(freeform, bundleURL: { _ in app }),
+                    "Freeform does not compose through its input client, so its text boxes take only English")
+        try require(MarkedTextHost.deletesWords(freeform, bundleURL: { _ in app }),
+                    "Freeform was taken for a game chat box: Option-Backspace would delete past the line")
+        try require(!MarkedTextHost.isCanvasEditor(freeform), "Words typed in Freeform would be recorded without a confirmed field")
+        print("PASS Freeform's canvas gives direct input no text field, so it composes through its input client")
     }
 
     @MainActor static func nativeBackspaceChecks() async throws {
