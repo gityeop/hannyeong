@@ -1,292 +1,171 @@
+import { ToyStage } from './toys/toys.js';
+
+// 한영키 이제는 안녕 → 한녕. 스크롤하면 가운데 글자가 빠지고 앞뒤가 붙습니다.
 class HeroTitle {
-  constructor(root) {
-    this.root = root;
-    this.desktop = window.matchMedia('(min-width: 761px)');
-    this.updateRange = () => { this.range = this.desktop.matches ? 64 : 160; };
-    this.updateRange();
-    this.shown = 0;
+  constructor(row, onMerge) {
+    this.row = row; this.onMerge = onMerge; this.shown = 0; this.chars = Array.from(row.querySelectorAll('[data-char]')); this.second = row.querySelector('[data-title-second]');
+    this.twoLines = window.matchMedia('(max-width: 760px)');
   }
   componentDidMount() {
-    this.desktop.addEventListener('change', this.updateRange);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.shown = 1;
-      this.render();
-      return;
-    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const loop = () => {
-      const target = Math.max(0, Math.min(1, window.scrollY / this.range));
-      this.shown += (target - this.shown) * 0.14;
-      if (Math.abs(target - this.shown) < 0.0005) this.shown = target;
-      this.render();
+      const target = Math.max(0, Math.min(1, (window.scrollY - 8) / 150));
+      if (target !== this.shown) {
+        this.shown += (target - this.shown) * 0.16;
+        if (Math.abs(target - this.shown) < 0.0005) this.shown = target;
+        this.render();
+      }
       this.frame = requestAnimationFrame(loop);
     };
     this.frame = requestAnimationFrame(loop);
   }
-  componentWillUnmount() {
-    cancelAnimationFrame(this.frame);
-    this.desktop.removeEventListener('change', this.updateRange);
-  }
+  componentWillUnmount() { cancelAnimationFrame(this.frame); }
   render() {
-    const p = this.shown * this.shown * (3 - 2 * this.shown);
-    const fade = Math.min(1, p * 1.4);
-    const opacity = 1 - fade * fade * (3 - 2 * fade);
-    const flight = Math.sin(Math.PI * p);
-    const angles = [0, -26, 18, 0, -18, 24, -15, 0, 22, 0];
-    this.root.querySelectorAll('[data-char]').forEach((span, i) => {
-      if (i === 0 || i === 9) {
-        span.style.transform = `translateY(${-flight * 0.06}em) rotate(${flight * (i === 0 ? -10 : 10)}deg)`;
-        return;
-      }
+    const p = this.shown * this.shown * (3 - 2 * this.shown), flight = Math.sin(Math.PI * p), last = this.chars.length - 1;
+    this.chars.forEach((span, i) => {
+      if (i === 0 || i === last) { span.style.transform = `translateY(${-flight * 0.08}em) rotate(${flight * (i ? 9 : -9)}deg)`; return; }
       span.style.maxWidth = ((1 - p) * (span.textContent === ' ' ? 0.3 : 1.1)) + 'em';
-      span.style.opacity = opacity;
-      span.style.filter = `blur(${(1 - opacity) * 1.5}px)`;
-      span.style.transform = `translate(${flight * ((i % 3) - 1) * 0.32}em, ${-flight * (0.5 + (i % 3) * 0.15)}em) rotate(${flight * angles[i]}deg)`;
+      span.style.opacity = Math.max(0, 1 - p * 1.5);
+      span.style.transform = `translate(${flight * ((i % 3) - 1) * 0.3}em, ${flight * (0.9 + (i % 3) * 0.5)}em) rotate(${flight * ((i * 53) % 90 - 45)}deg)`;
     });
-    const row = this.root.querySelector('[data-hero-row]');
-    const chars = this.root.querySelectorAll('[data-char]');
-    const firstWidth = chars[0].offsetWidth;
-    const finish = Math.max(0, Math.min(1, (p - 0.82) / 0.18));
-    row.style.setProperty('--merge-finish', finish);
-    row.style.setProperty('--merged-width', `${firstWidth + chars[9].offsetWidth}px`);
-    row.classList.toggle('is-merged', this.shown >= 0.98);
-    this.root.querySelector('[data-title-second]').style.transform = `translate(${p * firstWidth}px, ${-p * 1.08}em)`;
-    // The title is centred, so shift it left by half of the first glyph as the second line slides under it.
-    row.style.transform = `translateX(${-p * firstWidth / 2}px) scale(${1 - p * 0.08 + Math.sin(Math.PI * finish) * 0.018})`;
-    row.style.height = `${2.16 - p * 1.08}em`;
+    const two = this.twoLines.matches;
+    this.second.style.transform = two ? `translate(${p * this.chars[0].offsetWidth}px, ${-p * 1.06}em)` : '';
+    const merged = this.shown > 0.97;
+    if (merged && !this.merged) this.onMerge?.();
+    this.merged = merged;
   }
 }
 
+// 입력 중 자동 판별이 켜진 0.4.36에서 글자를 하나 칠 때마다 화면에 남는 글자를 그대로 옮겼습니다.
+// [친 키, 키마다 보이는 글자]. 물음표처럼 단어를 마치는 기호는 앞 단어에 붙어 있습니다.
+const HERO_EXAMPLES = [
+  [['dhsmf', 'ㅇ 오 온 오느 오늘'], ['meeting', 'm me mee meet meeti meetin meeting'], ['auc', 'a 며 몇'], ['tldi?', 't 시 싱 시야 시야?']],
+  [['PR', 'P PR'], ['dhffuTdj', 'd 오 올 dhff 올려 올렸 올렸ㅇ 올렸어'], ['review', 'ㄱ ㄱㄷ rev revi revie review'], ['qnxkrgo', 'q 부 붙 부타 부탁 부탁ㅎ 부탁해']],
+  [['deploy', 'ㅇ ㅇㄷ dep depl deplo deploy'], ['Rmxskaus', 'R 끄 끝 끝ㄴ 끝나 끝남 끝나며 끝나면'], ['qkfh', 'q 바 발 바로'], ['dkffuwnj', 'd 아 알 알ㄹ 알려 알렺 알려주 알려줘']]
+];
+const LIVE_EXAMPLES = [
+  [['dhsmf', 'ㅇ 오 온 오느 오늘'], ['design', 'ㅇ ㅇㄷ des desi desig design'], ['qhkwnj', 'q 보 봐 봦 봐주 봐줘']],
+  [['github', 'ㅎ gi git gith githu github'], ['fldzm', 'f 리 링 링ㅋ 링크'], ['qhsownj', 'q 보 본 보내 보냊 보내주 보내줘']],
+  [['sodlf', 's 내 냉 내이 내일'], ['release', 'ㄱ ㄱㄷ rel rele relea releas release'], ['gkwk', 'g 하 핮 하자']]
+];
+const isEnglish = (text) => /^[a-z]+$/i.test(text);
+
 class TypingDemo {
-  // Every frame derives the whole demo from elapsed time, so keys ease in, committed words come into
-  // focus and the caret blinks without relying on CSS keyframe animations.
-  constructor(root, props = {}) {
-    this.root = root;
-    this.props = props;
-    this.setState = (values) => { Object.assign(this.state, values); this.render(); };
-    this.forceUpdate = () => this.render();
-    const examples = [
-      [['dhsmf', '오늘'], ['meeting', 'meeting'], ['auc', '몇'], ['tldi?', '시야?']],
-      [['PR', 'PR'], ['dhffuTdj', '올렸어'], ['review', 'review'], ['qnxkrgo', '부탁해']],
-      [['deploy', 'deploy'], ['Rmxskaus', '끝나면'], ['qkfh', '바로'], ['dkffuwnj', '알려줘']]
-    ];
-    // Per example: when each key goes down, when each word is committed with Space, and when it ends.
-    this.timelines = examples.map((words) => {
+  // Every frame derives the whole demo from elapsed time, so the highlight and the caret follow the clock
+  // without CSS keyframe animations. props: examples, pace (1 = quick typing), onKey(label, caret, word).
+  constructor(root, props) {
+    this.root = root; this.props = props; this.now = 0; this.language = 'ko';
+    this.caret = root.querySelector('[data-caret]'); this.lists = ['words', 'keys'].map((name) => [name, root.querySelector(`[data-${name}]`)]).filter(([, list]) => list);
+    // Per example: when each key goes down, when each word is finished with Space, and when it ends.
+    this.timelines = props.examples.map((words) => {
       let t = 0;
-      const plan = words.map(([keys, text], wi) => {
-        const presses = [];
+      const plan = words.map(([keys, shown], wi) => {
+        const frames = shown.split(' '), presses = [];
         for (let i = 0; i < keys.length; i++) {
-          if (i > 0 || wi > 0) t += (i === 0 ? 150 : 92) + ((keys.charCodeAt(i) * 37) % 70);
+          if (i > 0 || wi > 0) t += ((i === 0 ? 150 : 92) + ((keys.charCodeAt(i) * 37) % 70)) * props.pace;
           presses.push(t);
         }
-        t += 260;
+        // The key that settled the word as English is the moment worth marking.
+        let turn = frames.length; while (turn > 0 && isEnglish(frames[turn - 1])) turn--;
+        t += 200 * props.pace;
         const commit = t;
-        t += 190;
-        return { keys, text, presses, commit };
+        return { keys, frames, presses, commit, turned: presses[turn] ?? Infinity };
       });
-      return { plan, length: plan[plan.length - 1].commit + 2600 };
+      return { plan, length: t + 2800 };
     });
     this.total = this.timelines.reduce((sum, x) => sum + x.length, 0);
-    this.state = { now: 0 };
   }
   componentDidMount() {
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) { this.still = true; this.forceUpdate(); return; }
-    const started = performance.now();
-    const loop = (now) => { this.setState({ now: now - started }); this.frame = requestAnimationFrame(loop); };
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { this.still = true; this.render(); return; }
+    this.started = performance.now();
+    const loop = (now) => { this.now = Math.max(0, now - this.started); this.render(); this.frame = requestAnimationFrame(loop); };
     this.frame = requestAnimationFrame(loop);
   }
   componentWillUnmount() { if (this.frame) cancelAnimationFrame(this.frame); }
-  compose(keys) {
-    const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ', JUNG = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
-    const JONG = ['', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
-    const MAP = { r:'ㄱ', R:'ㄲ', s:'ㄴ', e:'ㄷ', E:'ㄸ', f:'ㄹ', a:'ㅁ', q:'ㅂ', Q:'ㅃ', t:'ㅅ', T:'ㅆ', d:'ㅇ', w:'ㅈ', W:'ㅉ', c:'ㅊ', z:'ㅋ', x:'ㅌ', v:'ㅍ', g:'ㅎ',
-      k:'ㅏ', o:'ㅐ', i:'ㅑ', O:'ㅒ', j:'ㅓ', p:'ㅔ', u:'ㅕ', P:'ㅖ', h:'ㅗ', y:'ㅛ', n:'ㅜ', b:'ㅠ', m:'ㅡ', l:'ㅣ' };
-    const VV = { 'ㅗㅏ':'ㅘ', 'ㅗㅐ':'ㅙ', 'ㅗㅣ':'ㅚ', 'ㅜㅓ':'ㅝ', 'ㅜㅔ':'ㅞ', 'ㅜㅣ':'ㅟ', 'ㅡㅣ':'ㅢ' };
-    const CC = { 'ㄱㅅ':'ㄳ', 'ㄴㅈ':'ㄵ', 'ㄴㅎ':'ㄶ', 'ㄹㄱ':'ㄺ', 'ㄹㅁ':'ㄻ', 'ㄹㅂ':'ㄼ', 'ㄹㅅ':'ㄽ', 'ㄹㅌ':'ㄾ', 'ㄹㅍ':'ㄿ', 'ㄹㅎ':'ㅀ', 'ㅂㅅ':'ㅄ' };
-    const SPLIT = {}; for (const k in CC) SPLIT[CC[k]] = [k[0], k[1]];
-    let out = '', cho = '', jung = '', jong = '';
-    const flush = () => {
-      if (cho && jung) out += String.fromCharCode(0xAC00 + (CHO.indexOf(cho) * 21 + JUNG.indexOf(jung)) * 28 + JONG.indexOf(jong));
-      else out += cho + jung + jong;
-      cho = jung = jong = '';
-    };
-    for (const ch of keys) {
-      const j = MAP[ch] || MAP[ch.toLowerCase()];
-      if (!j) { flush(); out += ch; continue; }
-      if (CHO.includes(j)) {
-        if (cho && jung && !jong && JONG.includes(j)) jong = j;
-        else if (jong && CC[jong + j]) jong = CC[jong + j];
-        else { flush(); cho = j; }
-      } else {
-        if (jong) {
-          const [keep, move] = SPLIT[jong] || ['', jong];
-          jong = keep; flush(); cho = move; jung = j;
-        } else if (cho && !jung) jung = j;
-        else if (jung && VV[jung + j]) jung = VV[jung + j];
-        else { flush(); jung = j; }
-      }
-    }
-    flush();
-    return out;
+  at(time) {
+    let clock = time % this.total, index = 0;
+    while (clock >= this.timelines[index].length) clock -= this.timelines[index++].length;
+    return { clock, index };
   }
+  next() { const { clock, index } = this.at(this.now); this.started -= this.timelines[index].length - clock; }
 
   renderVals() {
     const ease = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
-    let clock = this.state.now % this.total, timeline = this.timelines[0];
-    for (const candidate of this.timelines) {
-      if (clock < candidate.length) { timeline = candidate; break; }
-      clock -= candidate.length;
-    }
-    const plan = timeline.plan;
+    let { clock, index } = this.at(this.now);
+    const { plan } = this.timelines[index];
     if (this.still) clock = plan[plan.length - 1].commit + 1000;
-    const cap = 'display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 28px; height: 30px; padding: 0 8px; font-family: \'JetBrains Mono\', ui-monospace, Menlo, monospace; font-size: 13px; color: var(--ink); border: 1px solid var(--key-border); border-radius: 7px; background: var(--key-bg); ';
-    const keyStyle = (age, extra) => {
-      const p = ease(age / 180);
-      const down = age < 90;
-      return cap + (extra || '') + 'opacity: ' + p.toFixed(3) + '; border-bottom-width: ' + (down ? 1 : 2) + 'px; transform: translateY(' + ((1 - p) * 5 + (down ? 1.5 : 0)).toFixed(2) + 'px) scale(' + (0.9 + 0.1 * p).toFixed(3) + ')';
-    };
-    // The word on the keys row: the latest started word, kept (with its space key) until the next one starts.
-    let current = -1;
-    plan.forEach((word, i) => { if (word.presses[0] <= clock) current = i; });
-    const active = current >= 0 ? plan[current] : null;
-    const keys = [];
-    if (active) {
-      active.presses.forEach((at, i) => { if (at <= clock) keys.push({ label: active.keys[i], style: keyStyle(clock - at) }); });
-      if (active.commit <= clock) keys.push({ label: 'space', style: keyStyle(clock - active.commit, 'min-width: 70px; color: var(--muted); font-size: 11px; ') });
-    }
-    const words = plan.filter((word) => word.commit <= clock).map((word) => {
-      const p = ease((clock - word.commit) / 380);
-      return { text: word.text, style: 'display: inline-block; margin-right: .26em; opacity: ' + p.toFixed(3) + '; filter: blur(' + ((1 - p) * 3).toFixed(2) + 'px); transform: translateY(' + ((1 - p) * 6).toFixed(2) + 'px)' };
+    const started = plan.filter((word) => word.presses[0] <= clock), active = started[started.length - 1];
+    const typed = active.presses.filter((at) => at <= clock).length, done = active.commit <= clock;
+    const words = started.map((word) => {
+      const p = ease((clock - word.turned) / 380);
+      return { text: word === active ? word.frames[typed - 1] : word.frames[word.frames.length - 1], className: p > 0 ? 'fixed' : '', style: p > 0 ? `--p: ${p.toFixed(3)}` : '' };
     });
-    const typing = active && active.commit > clock ? active.keys.slice(0, active.presses.filter((at) => at <= clock).length) : '';
-    let lastKey = -1e9;
-    plan.forEach((word) => word.presses.concat(word.commit).forEach((at) => { if (at <= clock && at > lastKey) lastKey = at; }));
-    const caretOn = this.still || clock - lastKey < 500 || Math.floor(this.state.now / 530) % 2 === 0;
+    const lastKey = done ? active.commit : active.presses[typed - 1];
     return {
-      keys,
       words,
-      raw: this.compose(typing),
-      rawKeys: typing,
-      caretStyle: 'display: inline-block; width: 2px; height: .95em; background: var(--red); vertical-align: -.1em; margin-left: 3px; transition: opacity .12s ease; opacity: ' + (caretOn ? 1 : 0)
+      keys: Array.from(active.keys.slice(0, typed), (text) => ({ text })).concat(done ? [{ text: 'space' }] : []),
+      done,
+      caretOn: this.still || clock - lastKey < 500 || Math.floor(this.now / 530) % 2 === 0
     };
   }
   render() {
     const values = this.renderVals();
-    for (const name of ['keys', 'words']) {
-      const container = this.root.querySelector(`[data-${name}]`);
-      while (container.children.length > values[name].length) container.lastElementChild.remove();
+    for (const [name, list] of this.lists) {
+      while (list.children.length > values[name].length) list.lastElementChild.remove();
       values[name].forEach((item, i) => {
-        const span = container.children[i] || container.appendChild(document.createElement('span'));
-        span.textContent = item.label ?? item.text;
-        span.style.cssText = item.style;
+        const span = list.children[i] || list.appendChild(document.createElement('span'));
+        if (span.textContent !== item.text) span.textContent = item.text;
+        if (item.style !== undefined && span.style.cssText !== item.style) span.style.cssText = item.style;
+        if ((item.className || '') !== span.className) span.className = item.className || '';
       });
     }
-    this.root.querySelector('[data-raw]').textContent = values.raw;
-    this.root.querySelector('[data-caret]').style.cssText = values.caretStyle;
-  }
-
-}
-
-class CompositionPreviewDemo extends TypingDemo {
-  render() {
-    const values = this.renderVals();
-    const committed = values.words.map(word => word.text).join(' ');
-    this.root.querySelectorAll('[data-preview-output]').forEach(output => {
-      output.querySelector('[data-preview-committed]').textContent = committed + (committed && values.rawKeys ? ' ' : '');
-      output.querySelector('[data-preview-composing]').textContent = output.dataset.previewOutput === 'ko' ? values.raw : values.rawKeys;
-      output.querySelector('[data-preview-caret]').style.cssText = values.caretStyle;
-    });
+    this.caret.style.opacity = values.caretOn ? 1 : 0;
+    this.caret.classList.toggle('after-space', values.done);
+    const word = values.words[values.words.length - 1], count = values.keys.length;
+    this.language = /[a-z]/i.test(word.text) ? 'en' : 'ko';
+    if (count > (this.count || 0)) this.props.onKey?.(values.keys[count - 1].text, this.caret, word);
+    else if (count < this.count) this.props.onKey?.(values.keys[0].text, this.caret, word);
+    this.count = count;
   }
 }
 
+// 키를 누르는 시각은 설정 창의 시연과 같습니다: 누름 0.08초, 멈춤 0.12초, 두 번 누를 때 간격 0.1초, 2.5초마다 반복.
 class Keycap {
-  // Port of the settings window's CommandShortcutDemo: an 8 pt press with a 0.08 s ease-out each way,
-  // a 0.12 s hold, 0.1 s between taps, repeating every 2.5 s.
   constructor(root, props = {}) {
-    this.root = root;
-    this.props = props;
-    this.setState = (values) => { Object.assign(this.state, values); this.render(); };
-    this.forceUpdate = () => this.render();
-    this.state = { depression: 0, shown: false };
+    this.root = root; this.taps = Number(props.taps) === 2 ? 2 : 1; this.state = { depression: 0, shown: false };
+    this.layers = ['before', 'after', 'wait', 'popup'].map((name) => [name, root.querySelector(`[data-${name}style]`)]).filter(([, layer]) => layer);
   }
+  press() { this.started = performance.now() - 400; }
   componentDidMount() {
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) { this.setState({ shown: true }); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { this.state = { depression: 0, shown: true }; this.render(); return; }
     const ease = (x) => 1 - (1 - x) * (1 - x);
-    const started = performance.now();
+    this.started = performance.now();
     const loop = (now) => {
-      const taps = Number(this.props.taps) === 2 ? 2 : 1;
-      const elapsed = now - started - 450;
+      const elapsed = now - this.started - 450;
       let depression = 0, shown = false;
       if (elapsed >= 0) {
-        const t = elapsed % 2500;
-        for (let k = 0; k < taps; k++) {
+        const t = elapsed % 3200;
+        for (let k = 0; k < this.taps; k++) {
           const s = t - k * 380;
           if (s >= 0 && s < 80) depression = 8 * ease(s / 80);
           else if (s >= 80 && s < 200) depression = 8;
           else if (s >= 200 && s < 280) depression = 8 * (1 - ease((s - 200) / 80));
         }
-        shown = t >= taps * 380 - 100 && t < 2150;
+        shown = t >= this.taps * 380 - 300 && t < 2500;
       }
-      depression = Math.round(depression * 10) / 10;
-      if (depression !== this.state.depression || shown !== this.state.shown) this.setState({ depression, shown });
+      const changed = shown !== this.state.shown;
+      this.state = { depression, shown };
+      if (changed) this.render();
       this.frame = requestAnimationFrame(loop);
     };
     this.frame = requestAnimationFrame(loop);
   }
-  componentWillUnmount() { if (this.frame) cancelAnimationFrame(this.frame); }
-  renderVals() {
-    const double = Number(this.props.taps) === 2;
-    const d = this.state.depression;
-    const top = [1, 0.1, -0.18, 0.78, 34, 17 + d];
-    const base = [1, 0.1, -0.18, 0.78, 28, 35];
-    const at = (m, x, y) => (m[0] * x + m[2] * y + m[4]).toFixed(2) + ' ' + (m[1] * x + m[3] * y + m[5]).toFixed(2);
-    const r = 22, c = r * 0.5522847498;
-    const u = (x, y) => at(top, x, y), l = (x, y) => at(base, x, y);
-    const wall = 'M' + u(0, r) + ' L' + u(0, 82 - r)
-      + ' C' + u(0, 82 - r + c) + ' ' + u(r - c, 82) + ' ' + u(r, 82)
-      + ' L' + u(104 - r, 82)
-      + ' C' + u(104 - r + c, 82) + ' ' + u(104, 82 - r + c) + ' ' + u(104, 82 - r)
-      + ' L' + u(104, r) + ' L' + l(114, r) + ' L' + l(114, 88 - r)
-      + ' C' + l(114, 88 - r + c) + ' ' + l(114 - r + c, 88) + ' ' + l(114 - r, 88)
-      + ' L' + l(r, 88)
-      + ' C' + l(r - c, 88) + ' ' + l(0, 88 - r + c) + ' ' + l(0, 88 - r)
-      + ' L' + l(0, r) + ' Z';
-    const fade = 'grid-area: 1 / 1; transition: opacity .45s cubic-bezier(.2,.8,.2,1), transform .45s cubic-bezier(.2,.8,.2,1), filter .45s ease; ';
-    const on = 'opacity: 1; transform: none; filter: none';
-    const off = 'opacity: 0; transform: translateY(6px) scale(.98); filter: blur(3px)';
-    const word = 'font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; ';
-    const shown = this.state.shown;
-    return {
-      single: !double,
-      double,
-      gid: double ? 'hn-k2' : 'hn-k1',
-      title: double ? '교정창 열기' : '한·영 반전',
-      instruction: double ? '오른쪽 Command 빠르게 두 번' : '오른쪽 Command 한 번',
-      topTransform: 'matrix(' + top.join(' ') + ')',
-      wall,
-      shadowY: (5 - d / 4).toFixed(2),
-      shadowBlur: ((6 - d / 4) / 2).toFixed(2),
-      beforeStyle: fade + word + (shown ? off : on),
-      afterStyle: fade + word + (shown ? on : off),
-      waitStyle: fade + 'font-size: 14px; color: var(--subtle); ' + (shown ? off : on),
-      popupStyle: fade + 'display: flex; flex-direction: column; gap: 2px; background: var(--popup-bg); border: 1px solid var(--line-strong); border-radius: 12px; padding: 5px; box-shadow: 0 10px 24px -12px rgba(0,0,0,.35); min-width: 150px; ' + (shown ? on : off)
-    };
-  }
-  render() {
-    const values = this.renderVals();
-    this.root.querySelector('[data-wall]').setAttribute('d', values.wall);
-    this.root.querySelector('[data-key-top]').setAttribute('transform', values.topTransform);
-    const shadow = this.root.querySelector('[data-key-shadow]');
-    shadow.setAttribute('dy', values.shadowY);
-    shadow.setAttribute('stdDeviation', values.shadowBlur);
-    for (const field of ['beforeStyle', 'afterStyle', 'waitStyle', 'popupStyle']) {
-      const layer = this.root.querySelector(`[data-${field.toLowerCase()}]`);
-      if (layer) layer.style.cssText = values[field];
-    }
-  }
-
+  componentWillUnmount() { cancelAnimationFrame(this.frame); }
+  render() { for (const [name, layer] of this.layers) layer.classList.toggle('is-on', (name === 'after' || name === 'popup') === this.state.shown); }
 }
+
+const stage = new ToyStage(Array.from(document.querySelectorAll('[data-toy]')));
+const hero = stage.get('hero').scene;
 
 const THEME_KEY = 'hannyeong.theme';
 const themeToggle = document.querySelector('[data-theme-toggle]');
@@ -300,61 +179,27 @@ themeToggle.addEventListener('click', () => {
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem(THEME_KEY, next); } catch (error) { /* 저장할 수 없으면 이번 방문에만 적용합니다. */ }
   labelThemeToggle();
+  stage.setDark(next === 'dark');
 });
-systemDark.addEventListener('change', labelThemeToggle);
+systemDark.addEventListener('change', () => { labelThemeToggle(); stage.setDark(currentTheme() === 'dark'); });
 labelThemeToggle();
 
-// 원고지 칸 라벨: 섹션 라벨을 한 글자씩 칸에 넣고, 화면에 들어오면 타이핑하듯 채웁니다.
-for (const label of document.querySelectorAll('.eyebrow')) {
-  const text = label.textContent.trim();
-  const readable = document.createElement('span');
-  readable.className = 'sr-only';
-  readable.textContent = text;
-  label.className = 'cells';
-  label.replaceChildren(readable, ...[...text].map((ch, i) => {
-    const cell = document.createElement('span');
-    cell.textContent = ch === ' ' ? '' : ch;
-    cell.style.setProperty('--i', i);
-    cell.setAttribute('aria-hidden', 'true');
-    return cell;
-  }));
-  const caret = document.createElement('span');
-  caret.className = 'cells-caret';
-  caret.style.setProperty('--i', text.length);
-  caret.setAttribute('aria-hidden', 'true');
-  label.append(caret);
-}
-if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  document.documentElement.classList.add('motion');
-  const revealObserver = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      entry.target.classList.add('is-in');
-      revealObserver.unobserve(entry.target);
-    }
-  }, { threshold: 0.2 });
-  const targets = new Set();
-  for (const mark of document.querySelectorAll('main .cells, main .pen')) targets.add(mark.closest('section') || mark.parentElement);
-  for (const target of targets) {
-    target.classList.add('reveal');
-    revealObserver.observe(target);
-  }
-}
+stage.setDark(currentTheme() === 'dark');
 
+// 화면 가운데에 있는 구역의 메뉴에 밑줄을 긋습니다. 메뉴에 없는 구역은 data-nav로 정하고, 정하지 않은 구역에서는 밑줄을 지웁니다.
 const navLinks = Array.from(document.querySelectorAll('.nav-links a[href^="#"]'));
-const navObserver = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    for (const link of navLinks) {
-      if (link.getAttribute('href') === `#${entry.target.id}`) link.setAttribute('aria-current', 'true');
-      else link.removeAttribute('aria-current');
-    }
+const navSections = Array.from(document.querySelector('main').children);
+const markNav = () => {
+  const section = navSections.findLast((item) => item.getBoundingClientRect().top <= innerHeight / 2);
+  const current = section && (section.dataset.nav || `#${section.id}`);
+  for (const link of navLinks) {
+    if (link.getAttribute('href') === current) link.setAttribute('aria-current', 'true');
+    else link.removeAttribute('aria-current');
   }
-}, { rootMargin: '-45% 0px -50% 0px' });
-for (const link of navLinks) {
-  const target = document.querySelector(link.getAttribute('href'));
-  if (target) navObserver.observe(target);
-}
+};
+addEventListener('scroll', markNav, { passive: true });
+addEventListener('resize', markNav);
+markNav();
 
 const introVideo = document.querySelector('[data-scroll-play]');
 const introVideoObserver = new IntersectionObserver(([entry]) => {
@@ -366,12 +211,32 @@ const introVideoObserver = new IntersectionObserver(([entry]) => {
 }, { threshold: [0, 0.25] });
 introVideoObserver.observe(introVideo);
 
+const heroCanvas = stage.get('hero').canvas;
+const keycaps = Array.from(document.querySelectorAll('[data-keycap]'), root => new Keycap(root, { taps: root.dataset.keycap }));
+const live = new TypingDemo(document.querySelector('[data-live-demo]'), { examples: LIVE_EXAMPLES, pace: 1.9 });
 const demos = [
-  new HeroTitle(document.querySelector('#hn-hero-pin')),
-  new TypingDemo(document.querySelector('[data-typing]')),
-  new CompositionPreviewDemo(document.querySelector('[data-composition-preview]')),
-  ...Array.from(document.querySelectorAll('[data-keycap]'), root => new Keycap(root, { taps: root.dataset.keycap }))
+  new HeroTitle(document.querySelector('[data-hero-row]'), () => hero.hop()),
+  new TypingDemo(document.querySelector('[data-typing]'), {
+    examples: HERO_EXAMPLES, pace: 1,
+    onKey(label, caret, word) {
+      if (!stage.get('hero').visible) return;
+      const at = caret.getBoundingClientRect(), box = heroCanvas.getBoundingClientRect();
+      hero.key(label, at.left - box.left, at.bottom - box.top);
+      if (label === 'space') hero.hop(/[a-z]/i.test(word.text) ? 'N' : 'H', 11);
+    }
+  }),
+  live,
+  ...keycaps
 ];
+['flip', 'popup'].forEach((kind, i) => {
+  const toy = stage.get(kind);
+  Object.defineProperty(toy, 'signal', { get: () => keycaps[i].state });
+  toy.onclick = () => keycaps[i].press();
+});
+// 3D 스위치는 시연에서 지금 치는 단어의 언어를 따라 스스로 움직이고, 누르면 다음 예문으로 넘어갑니다.
+const languageSwitch = stage.get('switch');
+Object.defineProperty(languageSwitch, 'signal', { get: () => live.language });
+languageSwitch.onclick = () => live.next();
 for (const demo of demos) {
   demo.render();
   demo.componentDidMount();
@@ -381,3 +246,7 @@ motionPreference.addEventListener('change', () => {
   for (const demo of demos) demo.componentWillUnmount();
   window.location.reload();
 });
+
+// 동의 창이 떠 있는 동안 첫 화면을 그만큼 줄여, 창이 다운로드 버튼을 가리지 않게 합니다.
+const consentPanel = document.querySelector('[data-analytics-consent]');
+new ResizeObserver(() => document.documentElement.style.setProperty('--consent', `${consentPanel.hidden ? 0 : consentPanel.offsetHeight}px`)).observe(consentPanel);

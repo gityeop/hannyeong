@@ -9,155 +9,145 @@
   <link rel="icon" href="./assets/icon.png">
   <meta name="color-scheme" content="light dark">
   <script>try { const theme = localStorage.getItem('hannyeong.theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch (e) {}</script>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="./styles.css?v=identity-20261120">
-  <script type="module" src="./main.js?v=20261120-identity"></script>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap">
+  <link rel="stylesheet" href="./styles.css?v=toys-20261229a">
+  <script type="importmap">{ "imports": { "./toys/toys.js": "./toys/toys.js?v=toys-20261229a", "./toys/scenes.js": "./toys/scenes.js?v=toys-20261229a", "./toys/gl.js": "./toys/gl.js?v=toys-20261229a", "./toys/shapes.js": "./toys/shapes.js?v=toys-20261229a", "./toys/characters.js": "./toys/characters.js?v=toys-20261229a", "./toys/physics.js": "./toys/physics.js?v=toys-20261229a", "./toys/math.js": "./toys/math.js?v=toys-20261229a" } }</script>
+  <script type="module" src="./main.js?v=toys-20261229a"></script>
   <script type="module" src="./analytics.js?v=20261020-consent"></script>
 </head>
 <body>
+  <a class="skip-link" href="#how">본문으로 건너뛰기</a>
   <header class="site-header">
-    <nav class="site-nav shell" aria-label="사이트 메뉴">
-      <a class="brand" href="#top"><img src="./assets/icon.png" alt="" width="30" height="30">한녕</a>
-      <div class="nav-links"><a href="#how">기능</a><a href="#compare">비교</a><a href="#privacy">개인정보</a><a href="#install">설치</a><a href="https://github.com/gityeop/hannyeong-community/discussions" target="_blank" rel="noopener">커뮤니티</a></div>
+    <nav class="site-nav" aria-label="사이트 메뉴">
+      <a class="brand" href="#top"><img src="./assets/icon.png" alt="" width="34" height="34">한녕</a>
+      <div class="nav-links"><a href="#how">기능</a><a href="#compare">비교</a><a href="#privacy">개인정보</a><a href="#install">설치</a><a href="https://github.com/gityeop/hannyeong-community/discussions" target="_blank" rel="noopener">커뮤니티<span class="sr-only"> (새 창)</span></a></div>
       <div class="nav-actions">
-        <a class="nav-pill" href="https://github.com/gityeop/hannyeong"><svg class="github-mark" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a>
-        <button class="theme-toggle" type="button" data-theme-toggle aria-label="화면 테마 바꾸기"><svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <a class="icon-button" href="https://github.com/gityeop/hannyeong" aria-label="GitHub"><svg class="github-mark" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+        <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="화면 테마 바꾸기"><svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <a class="button button-small" data-download-location="nav" href="https://github.com/gityeop/hannyeong/releases/download/v0.4.36/Hannyeong-0.4.36-arm64.pkg">다운로드</a>
       </div>
     </nav>
   </header>
-  <main class="shell" id="top">
+  <main id="top">
     <div class="hero-scroll">
-    <header class="hero">
-      <div class="hero-copy">
-        <p class="hero-badge"><span class="badge-dot" aria-hidden="true"></span>Mac을 위한 한·영 자동 전환 입력기</p>
-        <div id="hn-hero-pin">
-          <h1 data-hero-row aria-label="한영키 이제는 안녕"><span class="merge-underline" aria-hidden="true"></span><svg class="merge-sparkles" viewBox="0 0 240 140" aria-hidden="true"><g fill="#d8f56b" stroke="#525d29" stroke-width=".7"><path d="M26 18l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/><path d="M110 5l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M219 35l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/><path d="M198 110l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M48 112l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/></g><g fill="#444a31"><circle cx="61" cy="10" r="1.2"/><circle cx="173" cy="22" r="1.4"/><circle cx="232" cy="81" r="1.2"/><circle cx="17" cy="82" r="1.3"/><circle cx="144" cy="129" r="1.2"/></g></svg><span class="title-line"><span aria-hidden="true" data-char>한</span><span aria-hidden="true" data-char>영</span><span aria-hidden="true" data-char>키</span><span aria-hidden="true" data-char> </span></span><span class="title-line" data-title-second><span aria-hidden="true" data-char>이</span><span aria-hidden="true" data-char>제</span><span aria-hidden="true" data-char>는</span><span aria-hidden="true" data-char> </span><span aria-hidden="true" data-char>안</span><span aria-hidden="true" data-char>녕</span></span></h1>
+      <header class="hero">
+        <canvas class="hero-stage" data-toy="hero" role="img" aria-label="검은 ㅎ과 ㄴ 캐릭터가 서 있고 키캡이 쌓이는 3D 장면. 끌어서 던질 수 있습니다."></canvas>
+        <div class="hero-copy">
+          <h1 data-hero-row aria-label="한영키 이제는 안녕"><span class="title-line"><span aria-hidden="true" data-char>한</span><span aria-hidden="true" data-char>영</span><span aria-hidden="true" data-char>키</span><span aria-hidden="true" data-char> </span></span><span class="title-line" data-title-second><span aria-hidden="true" data-char>이</span><span aria-hidden="true" data-char>제</span><span aria-hidden="true" data-char>는</span><span aria-hidden="true" data-char> </span><span aria-hidden="true" data-char>안</span><span aria-hidden="true" data-char>녕</span></span></h1>
+          <p class="typing-line" data-typing role="img" aria-label="입력 예시: 오늘 meeting 몇 시야? · PR 올렸어 review 부탁해 · deploy 끝나면 바로 알려줘"><span data-words></span><span data-caret></span></p>
         </div>
-        <p class="hero-description">앱 안의 작은 인공지능 모델이 한글인지 영어인지 문맥을 보고 바꿉니다.</p>
-        <div class="hero-actions"><a class="button" data-download-location="hero" href="https://github.com/gityeop/hannyeong/releases/download/v0.4.36/Hannyeong-0.4.36-arm64.pkg">다운로드 v0.4.36 <span aria-hidden="true">↓</span></a><a class="button button-secondary" href="https://github.com/gityeop/hannyeong"><svg class="github-mark" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>소스 코드 보기</a></div>
-        <p class="requirements">macOS 15 이상 · Apple silicon · Apple 공증 완료</p>
-      </div>
-      <div class="demo-backdrop">
-        <div class="typing-window" data-typing aria-label="입력 예시">
-          <div class="window-bar"><div class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></div><span><img src="./assets/icon.png" alt="" width="22" height="22">한녕 타이핑</span></div>
-          <div class="typing-result" aria-label="오늘 meeting 몇 시야? · PR 올렸어 review 부탁해 · deploy 끝나면 바로 알려줘"><span data-words></span><span class="raw" data-raw></span><span data-caret></span></div>
-          <div class="typing-keys"><span class="key-label">누른 키</span><div class="keys" aria-hidden="true"><span data-keys></span></div></div>
+        <div class="hero-strip">
+          <p><strong>Mac을 위한 한·영 자동 전환 입력기</strong><br>macOS 15 이상 · Apple silicon · Apple 공증 완료</p>
+          <a class="button" data-download-location="hero" href="https://github.com/gityeop/hannyeong/releases/download/v0.4.36/Hannyeong-0.4.36-arm64.pkg">다운로드 v0.4.36</a>
         </div>
-      </div>
-    </header>
+      </header>
     </div>
 
-    <section class="video-feature" aria-labelledby="h-video">
-      <video src="./assets/intro-1080p.mp4?v=promo-20261226" poster="./assets/poster-1080p.jpg?v=promo-20261226" data-scroll-play muted loop controls playsinline preload="metadata" aria-label="한녕 소개 영상"></video>
-      <div class="video-copy"><p class="eyebrow">영상</p><h2 id="h-video">치는 대로,<br><span class="pen">맞는 글자로</span></h2><p>한글과 영어를 섞어도 자연스럽게.</p></div>
+    <section class="band on-lime video-feature" aria-labelledby="h-video">
+      <div class="statement col"><h2 id="h-video">작은 인공지능 모델이<br>한글과 영어를 구분해요.</h2></div>
+      <video class="wide" src="./assets/intro-1080p.mp4?v=promo-20261226" poster="./assets/poster-1080p.jpg?v=promo-20261226" data-scroll-play muted loop controls playsinline preload="metadata" width="1920" height="1080" aria-label="한녕 소개 영상"></video>
     </section>
 
     <section id="how" aria-labelledby="h-how">
-      <div class="section-head"><p class="eyebrow">단축키</p><h2 id="h-how">필요한 순간엔, <span class="pen">오른쪽 ⌘</span></h2></div>
-      <div class="shortcuts"><article class="shortcut" data-keycap="1">
-      <svg width="168" height="140" viewBox="0 0 168 140" aria-hidden="true">
-    <defs>
-      <linearGradient id="hn-k1-side" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ebebeb"></stop><stop offset="1" stop-color="#cccccc"></stop></linearGradient>
-      <linearGradient id="hn-k1-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"></stop><stop offset="1" stop-color="#f6f6f6"></stop></linearGradient>
-      <radialGradient id="hn-k1-dish" gradientUnits="userSpaceOnUse" cx="52" cy="40" r="64"><stop offset="0" stop-color="#4d4d4d" stop-opacity="0.055"></stop><stop offset="0.03" stop-color="#4d4d4d" stop-opacity="0.055"></stop><stop offset="1" stop-color="#4d4d4d" stop-opacity="0"></stop></radialGradient>
-      <filter id="hn-k1-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="2" data-key-shadow flood-color="#000000" flood-opacity="0.12"></feDropShadow></filter>
-    </defs>
-    <rect x="0" y="0" width="114" height="88" rx="22" transform="matrix(1 0.1 -0.18 0.78 28 35)" fill="url(#hn-k1-side)" filter="url(#hn-k1-shadow)"></rect>
-    <path data-wall fill="url(#hn-k1-side)"></path>
-    <g data-key-top>
-      <rect x="0" y="0" width="104" height="82" rx="22" fill="url(#hn-k1-top)" stroke="#ffffff" stroke-opacity="0.8" stroke-width="0.8"></rect>
-      <rect x="0" y="0" width="104" height="82" rx="22" fill="url(#hn-k1-dish)"></rect>
-      <text x="52" y="32" text-anchor="middle" dominant-baseline="central" font-size="31" font-weight="500" fill="#4d4d4d" font-family="ui-rounded, -apple-system, 'SF Pro Rounded', system-ui, sans-serif">⌘</text>
-      <text x="52" y="60" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="#4d4d4d" font-family="ui-rounded, -apple-system, 'SF Pro Rounded', system-ui, sans-serif">command</text>
-    </g>
-  </svg>
-      <div class="shortcut-copy"><h3>한·영 반전</h3><p>오른쪽 Command 한 번</p><div class="shortcut-result" aria-hidden="true"><span data-beforestyle>ㅗ디ㅣㅐ</span><span data-afterstyle>hello</span></div></div>
-    </article><article class="shortcut" data-keycap="2">
-      <svg width="168" height="140" viewBox="0 0 168 140" aria-hidden="true">
-    <defs>
-      <linearGradient id="hn-k2-side" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ebebeb"></stop><stop offset="1" stop-color="#cccccc"></stop></linearGradient>
-      <linearGradient id="hn-k2-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"></stop><stop offset="1" stop-color="#f6f6f6"></stop></linearGradient>
-      <radialGradient id="hn-k2-dish" gradientUnits="userSpaceOnUse" cx="52" cy="40" r="64"><stop offset="0" stop-color="#4d4d4d" stop-opacity="0.055"></stop><stop offset="0.03" stop-color="#4d4d4d" stop-opacity="0.055"></stop><stop offset="1" stop-color="#4d4d4d" stop-opacity="0"></stop></radialGradient>
-      <filter id="hn-k2-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="2" data-key-shadow flood-color="#000000" flood-opacity="0.12"></feDropShadow></filter>
-    </defs>
-    <rect x="0" y="0" width="114" height="88" rx="22" transform="matrix(1 0.1 -0.18 0.78 28 35)" fill="url(#hn-k2-side)" filter="url(#hn-k2-shadow)"></rect>
-    <path data-wall fill="url(#hn-k2-side)"></path>
-    <g data-key-top>
-      <rect x="0" y="0" width="104" height="82" rx="22" fill="url(#hn-k2-top)" stroke="#ffffff" stroke-opacity="0.8" stroke-width="0.8"></rect>
-      <rect x="0" y="0" width="104" height="82" rx="22" fill="url(#hn-k2-dish)"></rect>
-      <text x="52" y="32" text-anchor="middle" dominant-baseline="central" font-size="31" font-weight="500" fill="#4d4d4d" font-family="ui-rounded, -apple-system, 'SF Pro Rounded', system-ui, sans-serif">⌘</text>
-      <text x="52" y="60" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="#4d4d4d" font-family="ui-rounded, -apple-system, 'SF Pro Rounded', system-ui, sans-serif">command</text>
-    </g>
-  </svg>
-      <div class="shortcut-copy"><h3>교정창 열기</h3><p>오른쪽 Command 빠르게 두 번</p><div class="shortcut-result" aria-hidden="true"><span data-waitstyle>ㅗ디ㅣㅐ</span><div data-popupstyle><span class="suggestion selected"><b>1</b>hello</span><span class="suggestion"><b>2</b>ㅗ디ㅣㅐ</span></div></div></div>
-    </article></div>
+      <div class="statement col"><h2 id="h-how">필요한 순간엔,<br>오른쪽 ⌘.</h2><p>한 번이면 한·영 반전, 빠르게 두 번이면 교정창.</p></div>
+      <div class="shelf wide">
+        <article class="shortcut" data-keycap="1">
+          <button class="toy " type="button" aria-label="오른쪽 Command 한 번 눌러 보기"><canvas data-toy="flip"></canvas></button>
+          <h3>한·영 반전</h3><p>오른쪽 Command 한 번</p>
+          <div class="shortcut-result" aria-hidden="true"><span data-beforestyle>ㅗ디ㅣㅐ</span><span data-afterstyle>hello</span></div>
+        </article>
+        <article class="shortcut" data-keycap="2">
+          <button class="toy " type="button" aria-label="오른쪽 Command 두 번 눌러 보기"><canvas data-toy="popup"></canvas></button>
+          <h3>교정창 열기</h3><p>오른쪽 Command 빠르게 두 번</p>
+          <div class="shortcut-result" aria-hidden="true"><span data-waitstyle>ㅗ디ㅣㅐ</span><div data-popupstyle><span class="suggestion selected"><b>1</b>hello</span><span class="suggestion"><b>2</b>ㅗ디ㅣㅐ</span></div></div>
+        </article>
+      </div>
     </section>
 
     <section id="compare" aria-labelledby="h-compare">
-      <div class="section-head"><p class="eyebrow">비교</p><h2 id="h-compare">규칙 대신, <span class="pen">문맥</span>을 읽는 모델</h2></div>
-      <div class="comparison-scroll" tabindex="0" role="region" aria-label="한녕과 다른 자동 전환 입력기 비교">
-        <table><thead><tr><td></td><th scope="col">한녕</th><th scope="col">다른 자동 전환 입력기</th></tr></thead>
+      <div class="statement col"><h2 id="h-compare">규칙 대신,<br>문맥을 읽는 모델.</h2></div>
+      <button class="toy toy-train" type="button" aria-label="ㅎ 캐릭터가 문맥을 읽는 낱말 기차 움직이기"><canvas data-toy="context"></canvas></button>
+      <table class="col">
+        <thead><tr><td></td><th scope="col">한녕</th><th scope="col">다른 자동 전환 입력기</th></tr></thead>
         <tbody>
           <tr><th scope="row">판단 근거</th><td>사전 학습된 언어 모델</td><td>사전 + 빈도 통계 + 정해 둔 점수</td></tr>
           <tr><th scope="row">사전에 없는 말</th><td>문맥으로 판단</td><td>자주 틀림</td></tr>
           <tr><th scope="row">문맥이 필요한 짧은 말</th><td>문맥으로 판단</td><td>자주 틀림</td></tr>
-        </tbody></table>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="input-features" data-nav="#how" aria-labelledby="h-input-features">
+      <div class="live-main wide">
+        <button class="toy" type="button" aria-label="스스로 움직이는 한·영 스위치. 누르면 다음 예문을 칩니다."><canvas data-toy="switch"></canvas></button>
+        <div class="statement"><h2 id="h-input-features">치는 동안 한글과&nbsp;영어를 실시간으로 판별해요.</h2></div>
+      </div>
+      <div class="live-demo wide" data-live-demo role="img" aria-label="입력 예시: ‘오늘 design 봐줘’에서 d, e를 치면 ‘ㅇㄷ’으로 보이다가 s를 치는 순간 ‘des’로 바뀝니다.">
+        <p class="live-line"><span data-words></span><span data-caret></span></p>
+        <p class="live-keys"><span data-keys></span></p>
+      </div>
+      <h3 class="options-title wide">이런 옵션도 있어요</h3>
+      <div class="live-options wide">
+        <article>
+          <h4>앱별 기본 표시</h4>
+          <div class="option-visual app-displays" role="img" aria-label="메모는 한글, 터미널은 영어로 표시하는 예시">
+            <div><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="17"/><path d="M18 22h28M18 32h28M18 42h16"/></svg><span>메모</span><span class="mini-switch"><b>한</b><b>A</b></span></div>
+            <div><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="17"/><path d="m18 21 11 11-11 11M34 43h13"/></svg><span>터미널</span><span class="mini-switch is-en"><b>한</b><b>A</b></span></div>
+          </div>
+        </article>
+        <article>
+          <h4>반대 언어 미리보기</h4>
+          <div class="option-visual other-reading" role="img" aria-label="‘미리보기’를 치는 동안 커서 위 말풍선에 같은 키의 영어 ‘alflqhrl’이 보이는 예시">
+            <span class="reading-bubble">alflqhrl</span><span class="reading-word">미리보기</span>
+          </div>
+          <p>반대 언어로는 어떻게 보이는지 커서 위에 보여 줘요.</p>
+        </article>
       </div>
     </section>
 
-    <section class="input-features" id="input-features" aria-labelledby="h-input-features">
-      <div class="section-head"><p class="eyebrow">한녕이 다른 점</p><h2 id="h-input-features">자동 전환에서 <span class="pen">한 걸음 더</span></h2></div>
-      <div class="feature-grid">
-        <article class="input-feature" aria-labelledby="h-default-preview">
-          <div class="feature-copy"><h3 id="h-default-preview">입력 중 기본 표시</h3><p>입력 중인 글자를 한글·영어 중 어떤 언어로 볼지 고르세요. <strong>앱별로도 따로 설정</strong>할 수 있어, 메모는 한글로, 코드 편집기는 영어로 표시할 수 있습니다.</p></div>
-          <div class="feature-visual">
-            <figure class="settings-example" data-composition-preview aria-label="같은 키 입력의 한글·영어 표시 타이핑 데모">
-              <figcaption>일반</figcaption>
-              <div class="preview-setting-row"><span>입력 중 기본 표시</span><span class="language-segments" aria-label="공통 기본 표시: 한글"><span class="selected">한글</span><span>영어</span></span></div>
-              <div class="app-preview-output common-preview-output" data-preview-output="ko" aria-label="공통 기본 표시 입력 예시"><span data-preview-committed></span><span class="composing-text" data-preview-composing></span><span data-preview-caret aria-hidden="true"></span></div>
-              <div class="app-preview-title"><strong>앱별 기본 표시</strong><span>같은 키, 다른 표시</span></div>
-              <div class="app-preview-demo"><div class="app-preview-row"><span class="app-example-name"><span class="app-example-icon" aria-hidden="true">&lt;/&gt;</span>Visual Studio Code</span><span class="language-segments" aria-label="Visual Studio Code 기본 표시: 영어"><span>한글</span><span class="selected">영어</span></span></div><div class="app-preview-output" data-preview-output="en" aria-label="영어 기본 표시 입력 예시"><span data-preview-committed></span><span class="composing-text" data-preview-composing></span><span data-preview-caret aria-hidden="true"></span></div></div>
-              <div class="app-preview-demo"><div class="app-preview-row"><span class="app-example-name"><span class="app-example-icon notes" aria-hidden="true"></span>메모</span><span class="language-segments" aria-label="메모 기본 표시: 한글"><span class="selected">한글</span><span>영어</span></span></div><div class="app-preview-output" data-preview-output="ko" aria-label="한글 기본 표시 입력 예시"><span data-preview-committed></span><span class="composing-text" data-preview-composing></span><span data-preview-caret aria-hidden="true"></span></div></div>
-            </figure>
-          </div>
-        </article>
-        <article class="input-feature" aria-labelledby="h-alternate-preview">
-          <div class="feature-copy"><h3 id="h-alternate-preview">반대 언어 미리보기</h3><p>지금 치는 단어가 반대 언어로는 어떻게 보이는지 <strong>커서 위에서 바로 확인</strong>하세요.</p></div>
-          <div class="feature-visual">
-            <video class="alternate-preview-video" autoplay muted loop playsinline controls preload="metadata" poster="./assets/alternate-preview-poster.jpg" width="1920" height="1078" aria-label="메모 앱에서 타이핑하며 반대 언어를 커서 위에서 확인하는 한녕 실제 사용 영상">
-              <source src="./assets/alternate-preview.mp4" type="video/mp4">
-            </video>
-          </div>
-        </article>
+    <section class="band on-lime privacy" id="privacy" aria-labelledby="h-privacy">
+      <div class="wide privacy-grid">
+        <button class="toy " type="button" aria-label="ㅎ 캐릭터가 앉아 있는 Mac 건드려 보기"><canvas data-toy="laptop"></canvas></button>
+        <div class="statement"><h2 id="h-privacy">입력 내용은 Mac 밖으로 나가지 않아요.</h2></div>
       </div>
-    </section>
-
-    <section class="privacy-band" id="privacy" aria-labelledby="h-privacy">
-      <svg width="76" height="64" viewBox="0 0 76 64" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><rect x="12" y="8" width="52" height="37" rx="5"/><path d="M5 48h25l3 3h10l3-3h25l-4 8H9z"/></svg>
-      <div><p class="eyebrow">개인정보</p><h2 id="h-privacy">입력 내용은 <span class="pen">이 Mac 밖으로</span> 나가지 않습니다</h2><p>판별은 앱 안의 로컬 모델이 이 Mac에서만 하고, 입력 내용은 전송하지 않습니다.<br>업데이트 확인과 다운로드에만 네트워크를 사용합니다. 교정 기억은 로컬에 저장하며, 사용 데이터는 수집하지 않습니다.</p></div>
     </section>
 
     <section id="install" aria-labelledby="h-install">
-      <div class="install-main"><div><p class="eyebrow">설치</p><h2 id="h-install">설치는 <span class="pen">간단하게.</span></h2><ol class="install-steps"><li><span>1</span>pkg 열기</li><li><span>2</span>설치</li><li><span>3</span>메뉴바에서 한녕 선택</li></ol><p class="install-note">보이지 않으면 로그아웃 후 다시 로그인하세요.</p></div><div class="install-download"><a class="button" data-download-location="install" href="https://github.com/gityeop/hannyeong/releases/download/v0.4.36/Hannyeong-0.4.36-arm64.pkg">다운로드 v0.4.36 <span aria-hidden="true">↓</span></a><p class="requirements">macOS 15 이상 · Apple silicon</p></div></div>
-      <details class="install-details"><summary>설치 요구 사항과 한영키 설정 안내</summary>
+      <div class="wide install-main">
+        <button class="toy " type="button" aria-label="설치 상자 열어 보기"><canvas data-toy="box"></canvas></button>
+        <div>
+          <div class="statement"><h2 id="h-install">설치는 간단하게.</h2></div>
+          <ol class="install-steps"><li>pkg 열기</li><li>설치</li><li>메뉴바에서 한녕 선택</li></ol>
+          <a class="button button-big" data-download-location="install" href="https://github.com/gityeop/hannyeong/releases/download/v0.4.36/Hannyeong-0.4.36-arm64.pkg">다운로드 v0.4.36</a>
+          <p class="small-print">macOS 15 이상 · Apple silicon<br>보이지 않으면 로그아웃 후 다시 로그인하세요.</p>
+        </div>
+      </div>
+      <div class="col"><details class="install-details"><summary>설치 요구 사항과 한영키 설정 안내</summary>
         <dl class="specs"><div><dt>macOS</dt><dd>15 이상 (macOS 27.2에서 확인)</dd></div><div><dt>Mac</dt><dd>Apple silicon (M1 이후)</dd></div><div><dt>자판</dt><dd>두벌식</dd></div><div><dt>용량</dt><dd>약 100MB (판별 모델과 실행 환경 포함)</dd></div></dl>
         <h3>한영키 정리하기</h3><p>처음 한 번만. 오른쪽 ⌘를 한녕이 쓰도록 비워 둡니다.</p>
         <div class="guide-grid"><figure><img src="./assets/input-source-shortcut-guide.png" loading="lazy" alt="키보드 단축키 설정의 입력 소스 항목. 이전 입력 소스 선택 체크를 끈 모습"><figcaption><h4>입력 소스 전환 끄기</h4><p>시스템 설정 → 키보드 → 키보드 단축키 → 입력 소스에서 체크 해제</p></figcaption></figure><figure><img src="./assets/karabiner-command-guide.png" loading="lazy" alt="Karabiner-Elements 설정에서 right_command를 f19로 바꾸는 항목을 삭제하는 모습"><figcaption><h4>오른쪽 ⌘ 매핑 삭제</h4><p>Karabiner-Elements를 쓴다면 right_command 항목 삭제</p></figcaption></figure></div>
-      </details>
+      </details></div>
     </section>
-    <div class="cta-grid">
-    <section class="community-band" id="community" aria-labelledby="h-community">
-      <div><p class="eyebrow">커뮤니티</p><h2 id="h-community">한녕, 함께 다듬어요.</h2><p>궁금한 점이나 있었으면 하는 기능을 남겨 주세요.</p></div>
-      <a class="button" href="https://github.com/gityeop/hannyeong-community/discussions" target="_blank" rel="noopener">GitHub 커뮤니티 참여하기 <span aria-hidden="true">↗</span></a>
-    </section>
-    <section class="support-band" id="support" aria-labelledby="h-support">
-      <div><p class="eyebrow">후원</p><h2 id="h-support">한녕이 도움이 되었다면</h2><p>한녕을 계속 다듬고 유지할 수 있도록 응원해 주세요.<br>보내주신 후원은 개발과 유지 비용에 보탬이 됩니다.</p><p class="support-note">후원 여부와 관계없이 한녕의 모든 기능을 사용할 수 있습니다.</p></div>
-      <a class="button" href="https://fairy.hada.io/@hannyeong#support" target="_blank" rel="noopener">Fairy에서 후원하기 <span aria-hidden="true">↗</span></a>
-    </section>
+
+    <div class="shelf shelf-end wide">
+      <section id="community" aria-labelledby="h-community">
+        <button class="toy " type="button" aria-label="ㅎ과 ㄴ 뛰게 하기"><canvas data-toy="pair"></canvas></button>
+        <h2 id="h-community">한녕, 함께 다듬어요.</h2><p>궁금한 점이나 있었으면 하는 기능을 남겨 주세요.</p>
+        <a class="button button-line" href="https://github.com/gityeop/hannyeong-community/discussions" target="_blank" rel="noopener">GitHub 커뮤니티 참여하기<span class="sr-only"> (새 창)</span></a>
+      </section>
+      <section id="support" aria-labelledby="h-support">
+        <button class="toy " type="button" aria-label="하트 두드려 보기"><canvas data-toy="heart"></canvas></button>
+        <h2 id="h-support">한녕이 도움이 되었다면</h2><p>한녕을 계속 다듬고 유지할 수 있도록 응원해 주세요. 보내주신 후원은 개발과 유지 비용에 보탬이 됩니다.</p>
+        <a class="button button-line" href="https://fairy.hada.io/@hannyeong#support" target="_blank" rel="noopener">Fairy에서 후원하기<span class="sr-only"> (새 창)</span></a>
+        <p class="small-print">후원 여부와 관계없이 한녕의 모든 기능을 사용할 수 있습니다.</p>
+      </section>
     </div>
   </main>
-  <footer class="site-footer shell"><div><a class="brand" href="#top"><img src="./assets/icon.png" alt="" width="28" height="28">한녕</a><span class="footer-divider"></span><a href="https://github.com/gityeop/hannyeong">GitHub ↗</a><a href="https://github.com/gityeop/hannyeong-community/discussions" target="_blank" rel="noopener">커뮤니티 ↗</a><button class="analytics-settings" type="button" data-analytics-settings>이용 분석 설정</button></div><p>설치나 사용 중 문제가 있으면 <a href="https://github.com/gityeop/hannyeong/issues">버그 제보</a>로 알려 주세요.</p></footer>
-  <aside class="analytics-notice shell" id="website-analytics">
+  <footer class="site-footer wide">
+    <div class="footer-links"><a class="brand" href="#top"><img src="./assets/icon.png" alt="" width="30" height="30">한녕</a><a href="https://github.com/gityeop/hannyeong">GitHub</a><a href="https://github.com/gityeop/hannyeong-community/discussions" target="_blank" rel="noopener">커뮤니티<span class="sr-only"> (새 창)</span></a><button class="analytics-settings" type="button" data-analytics-settings>이용 분석 설정</button></div>
+    <p>설치나 사용 중 문제가 있으면 <a href="https://github.com/gityeop/hannyeong/issues">버그 제보</a>로 알려 주세요.</p>
+  </footer>
+  <aside class="analytics-notice wide" id="website-analytics">
     <details><summary>웹사이트 이용 분석 안내</summary><p>한녕 앱의 입력 내용과 웹사이트 이용 분석은 별개입니다. 이 웹사이트는 선택적으로 Google Tag Manager를 통해 Google Analytics와 Microsoft Clarity를 사용합니다. 이용 분석에 동의한 경우에만 방문 주소·유입 경로·기기 정보·다운로드 버튼 클릭과 클릭·스크롤·마스킹된 세션 기록을 Google 및 Microsoft에 전송합니다. 이름·연락처나 한녕 앱에서 입력한 내용은 수집하지 않습니다.</p><p>분석 동의 여부는 이 브라우저에 저장하며, ‘이용 분석 설정’에서 언제든 변경할 수 있습니다. 거부하거나 철회하면 분석 도구를 로드하지 않습니다. 철회 시 이 사이트의 분석 쿠키를 삭제하고 페이지를 새로고침합니다. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">Google의 데이터 처리 안내</a> · <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener">Microsoft 개인정보처리방침</a></p></details>
   </aside>
   <section class="analytics-consent" aria-labelledby="analytics-consent-title" data-analytics-consent hidden>
