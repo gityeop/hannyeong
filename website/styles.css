@@ -146,17 +146,16 @@ tbody td:nth-child(2) { font-weight: 900; }
 .live-line { font-size: clamp(27px, 8.4vw, 116px); line-height: 1.3; font-weight: 900; letter-spacing: -.06em; white-space: nowrap; }
 .live-line [data-caret] { width: .045em; height: .95em; margin-left: .05em; vertical-align: -.12em; }
 .live-line [data-caret].after-space { margin-left: .26em; }
-.live-keys { display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 40px; margin-top: clamp(18px, 2.6vw, 34px); color: var(--muted); font-size: 16px; }
-.live-keys > span:first-child { flex: none; }
+.live-keys { display: flex; align-items: center; justify-content: center; min-height: 40px; margin-top: clamp(18px, 2.6vw, 34px); color: var(--muted); font-size: 16px; }
 [data-keys] { display: flex; gap: 5px; }
 [data-keys] > span { display: grid; place-items: center; min-width: 34px; height: 38px; padding: 0 9px; border-radius: 7px; background: var(--bg); color: var(--ink); font: 700 17px var(--mono); }
 /* 시연 판과 같은 재질의 작은 판 두 개. 글자 크기는 오른쪽 ⌘ 선반과 같습니다. */
 .options-title { margin-top: 72px; font-size: clamp(28px, 2.6vw, 36px); line-height: 1.3; font-weight: 900; letter-spacing: -.045em; text-align: center; }
 .live-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 26px; text-align: center; }
-.live-options article { padding: 36px 24px 38px; border-radius: 28px; background: var(--field); }
+.live-options article { display: flex; flex-direction: column; padding: 34px 24px 36px; border-radius: 28px; background: var(--field); }
 .live-options h4 { margin: 0; font-size: 26px; line-height: 1.35; font-weight: 900; letter-spacing: -.045em; }
-.live-options p { margin-top: 4px; color: var(--muted); font-size: 17px; text-wrap: balance; }
-.option-visual { height: 150px; margin-bottom: 24px; font-weight: 900; letter-spacing: -.05em; }
+.live-options p { margin-top: 18px; color: var(--muted); font-size: 17px; text-wrap: balance; }
+.option-visual { flex: 1; min-height: 150px; margin-top: 24px; font-weight: 900; letter-spacing: -.05em; }
 .app-displays { display: grid; align-content: center; gap: 14px; width: min(360px, 100%); margin-inline: auto; font-size: 32px; line-height: 1; }
 .app-displays > div { display: flex; align-items: center; gap: 18px; }
 .app-displays svg { flex: none; width: 62px; height: 62px; fill: var(--ink); }
@@ -171,6 +170,7 @@ tbody td:nth-child(2) { font-weight: 900; }
 .reading-word::after { content: ''; display: inline-block; width: 4px; height: .95em; margin-left: 5px; vertical-align: -.12em; background: var(--ink); }
 
 .privacy { padding-block: 110px; }
+.privacy .statement h2 { font-size: clamp(38px, 5.6vw, 76px); line-height: 1.15; letter-spacing: -.065em; }
 .privacy-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: clamp(28px, 5vw, 80px); align-items: center; }
 
 .install-main { display: grid; grid-template-columns: 1fr 1.15fr; gap: clamp(28px, 6vw, 90px); align-items: center; }
@@ -258,13 +258,12 @@ tbody td:nth-child(2) { font-weight: 900; }
   tbody td::before { content: '한녕'; font-size: 15px; font-weight: 700; line-height: 1.75; }
   tbody td:nth-child(3)::before { content: '다른 입력기'; font-weight: 400; }
   .live-demo { border-radius: 20px; }
-  .live-keys { gap: 10px; font-size: 14px; }
   [data-keys] { gap: 3px; }
   [data-keys] > span { min-width: 25px; height: 32px; padding: 0 5px; font-size: 15px; }
   .options-title { margin-top: 44px; }
   .live-options { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 18px; }
   .live-options article { padding: 32px 20px 34px; border-radius: 20px; }
-  .option-visual { height: 138px; margin-bottom: 20px; }
+  .option-visual { min-height: 138px; margin-top: 20px; }
   .app-displays { gap: 14px; font-size: 27px; }
   .app-displays svg { width: 56px; height: 56px; }
   .mini-switch b { width: 46px; height: 46px; }
