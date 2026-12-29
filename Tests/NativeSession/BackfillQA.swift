@@ -83,6 +83,79 @@ private final class Fixture {
     }
 }
 
+/// A canvas text box (iWork, Freeform): marked text works, the text around the caret cannot be read,
+/// and nothing may replace text that is already committed.
+@MainActor
+private final class CanvasFixture {
+    private final class Client: NativeInputClient {
+        var committedReplacements = 0
+        override func insertText(_ text: Any!, replacementRange: NSRange) {
+            check(replacementRange)
+            super.insertText(text, replacementRange: replacementRange)
+        }
+        override func setMarkedText(_ text: Any!, selectionRange: NSRange, replacementRange: NSRange) {
+            check(replacementRange)
+            view.setMarkedText(text, selectionRange: selectionRange, replacementRange: replacementRange)
+        }
+        private func check(_ range: NSRange) { if range.location != NSNotFound { committedReplacements += 1 } }
+    }
+
+    let view = NativeTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 360))
+    private let client = Client()
+    private var session: CompositionSession?
+    var errors: [Error] = []
+    var committedEdits = 0
+    /// Keys the app got to handle itself, by key code.
+    var hostKeys: [UInt16] = []
+    var committedReplacements: Int { client.committedReplacements }
+
+    /// Chooses what `InputController` chooses for the app. Without marked text, direct input finds no
+    /// text field on a canvas and hands every key to the app.
+    init(app: String, store: CorrectionStore, local: LocalDecisionClient, defaults: UserDefaults) {
+        view.isRichText = false
+        view.hidesSurroundingText = true
+        client.view = view
+        guard MarkedTextHost.contains(app) else { return }
+        session = CompositionSession(client: client, corrections: store, localClient: local, wordFrequencies: ruleLexicon,
+                                     previewDefaults: defaults, hostBundleID: app, liveDetectionOverride: false,
+                                     committedTextEdits: false,
+                                     emulatesWordDeletion: !MarkedTextHost.deletesWords(app),
+                                     selectCommittedText: { [weak self] _ in
+                                         self?.committedEdits += 1
+                                         throw LocalDecisionError(detail: "A canvas has no selectable committed text")
+                                     }, confirmCommittedText: { [weak self] _ in
+                                         self?.committedEdits += 1
+                                         throw LocalDecisionError(detail: "A canvas has no readable committed text")
+                                     }, forwardHostEvent: { [weak self] in self?.host($0) },
+                                     usesTerminalKeyReplacement: { false },
+                                     postHostBackspaces: { [weak self] _ in self?.committedEdits += 1 },
+                                     onError: { [weak self] in self?.errors.append($0) })
+    }
+
+    private func host(_ event: NSEvent) {
+        hostKeys.append(event.keyCode)
+        if event.keyCode == 51, event.modifierFlags.contains(.option) { view.deleteWordBackward(nil) }
+        else { view.applyHostEvent(event) }
+    }
+
+    func key(_ text: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = []) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+            context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+        if session?.handle(event) != true { host(event) }
+    }
+
+    func type(_ keys: String) { for char in keys { key(String(char)) } }
+
+    func settle() async throws {
+        for _ in 0..<300 {
+            if let error = errors.first { throw error }
+            if session?.hasPendingRewrite != true { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw LocalDecisionError(detail: "The canvas session did not settle within 30 seconds")
+    }
+}
+
 @main
 private struct BackfillQA {
     @MainActor
@@ -95,6 +168,7 @@ private struct BackfillQA {
                 let scope = if CommandLine.arguments.contains("--recovery-only") { "recovery after failed edit" }
                             else if CommandLine.arguments.contains("--registered-entities-only") { "registered entities" }
                             else if CommandLine.arguments.contains("--acronyms-only") { "acronyms" }
+                            else if CommandLine.arguments.contains("--canvas-only") { "canvas editors" }
                             else { "committed-word backfill" }
                 print("PASS \(scope) native session")
                 exit(0)
@@ -155,6 +229,37 @@ private struct BackfillQA {
             try expect(cancelled, "새 해 home ", "cancelledRewriteDoesNotForwardQueuedKeys")
             return log
         }
+        for app in ["com.apple.iWork.Keynote", "com.apple.freeform"] {
+            let canvas = CanvasFixture(app: app, store: store, local: local, defaults: defaults)
+            canvas.type("dkssud")
+            try require(canvas.view.string == "안녕" && canvas.view.hasMarkedText(),
+                        "\(app) composes while a word is typed: \(canvas.view.string)")
+            canvas.type(" hello ")
+            try await canvas.settle()
+            try require(canvas.view.string == "안녕 hello " && !canvas.view.hasMarkedText(),
+                        "\(app) decides each word's language at its end: \(canvas.view.string)")
+            // Neither Backspace nor Option-Backspace after a word is Hannyeong's to handle.
+            canvas.hostKeys = []
+            canvas.key("\u{7f}", code: 51, flags: .option)
+            canvas.key("\u{7f}", code: 51)
+            try require(canvas.view.string == "안녕" && canvas.hostKeys == [51, 51],
+                        "\(app) deletes committed text itself: \(canvas.view.string)")
+            canvas.key("\r", code: 36)
+            canvas.type("rk")
+            canvas.key("\u{7f}", code: 51)
+            try require(canvas.view.string == "안녕\nㄱ" && canvas.view.hasMarkedText(),
+                        "\(app) deletes one letter of the word being composed: \(canvas.view.string)")
+            canvas.type("k.")
+            try await canvas.settle()
+            try require(canvas.view.string == "안녕\n가." && !canvas.view.hasMarkedText(), "\(app) commits before punctuation")
+            // "to go home" rewrites its first words where committed text can be edited.
+            canvas.view.string = ""
+            canvas.type("to go home ")
+            try await canvas.settle()
+            try require(canvas.view.string == "새 해 home ", "\(app) leaves earlier words: \(canvas.view.string)")
+            try require(canvas.committedEdits == 0 && canvas.committedReplacements == 0, "\(app) never edits committed text")
+        }
+        if CommandLine.arguments.contains("--canvas-only") { return log }
         for (keys, expected) in [("vpn ", "vpn "), ("SSD ", "SSD "), ("sdkfmf ", "sdk를 "), ("mp3fh ", "mp3로 "), ("dhsmf vpn.", "오늘 vpn."),
                                  ("dd ", "ㅇㅇ "), ("rt ", "ㄳ "), ("ssdd ", "ㄴㄴㅇㅇ "), ("db ", "유 ")] {
             let fixture = Fixture(prefix: "", store: store, local: local, defaults: defaults)
