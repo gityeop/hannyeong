@@ -82,7 +82,6 @@ private struct GeneralSettingsView: View {
     let hasKeyboardAccess: Bool
     @AppStorage("composition.previewEnglish") private var previewEnglish = false
     @AppStorage(CompositionPreviewSettings.liveEnabledKey) private var liveDetectionEnabled = true
-    @AppStorage(PriorWordCorrectionSettings.enabledKey) private var priorWordCorrectionEnabled = true
     @AppStorage(CompositionPreviewSettings.alternateEnabledKey) private var alternatePreviewEnabled = true
     @AppStorage(CompositionPreviewSettings.alternateSizeKey)
     private var alternatePreviewSize = CompositionPreviewSettings.AlternateSize.medium
@@ -157,17 +156,6 @@ private struct GeneralSettingsView: View {
                         }
                         .disabled(liveDetectionEnabled || !alternatePreviewEnabled)
                         .opacity(!liveDetectionEnabled && alternatePreviewEnabled ? 1 : 0.45)
-                        Divider()
-                        HStack {
-                            Text("앞 단어 자동 교정").font(.system(size: 14, weight: .medium))
-                            Spacer()
-                            Toggle("앞 단어 자동 교정", isOn: $priorWordCorrectionEnabled)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                                .focusable(false)
-                                .accessibilityIdentifier("prior-word-correction-enabled")
-                        }
                         if let words = LocalModelService.learnedWords {
                             Divider()
                             LearnedWordsSettingsRow(words: words)

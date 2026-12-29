@@ -469,23 +469,19 @@ private final class Harness {
     func resolve(_ value: String) async throws {
         try await waitForRequest()
         let (request, continuation) = requests.removeFirst()
-        if let separator = request.separator {
+        if request.separator != nil {
             if let manual = request.manualText {
-                continuation.resume(returning: .boundary(.init(text: manual, replacement: nil, next: nil)))
+                continuation.resume(returning: .boundary(.init(text: manual)))
                 try await settle()
                 return
             }
             if !request.fixed.isEmpty {
-                continuation.resume(returning: .boundary(.init(text: value, replacement: nil, next: nil, basis: .init(source: "manual"))))
+                continuation.resume(returning: .boundary(.init(text: value, basis: .init(source: "manual"))))
                 try await settle()
                 return
             }
-            // Existing tests use certain decisions, so they do not retain ambiguous history.
-            let reading = DirectBackfill.Reading(text: value, probabilities: [value: 1])
-            let frequencies = try JSONDecoder().decode(WordFrequencies.self, from: Data("{\"english\":{},\"korean\":{}}".utf8))
-            let result = try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator), before: request.before,
-                previous: request.recent, decided: reading, alternate: request.recent == nil ? nil : reading, frequencies: frequencies)
-            continuation.resume(returning: .boundary(result))
+            let reading = DirectReading(text: value, probabilities: [value: 1])
+            continuation.resume(returning: .boundary(.init(text: value, confirmedLanguage: try reading.confirmedLanguage(raw: request.raw))))
         } else if request.fixed.isEmpty { continuation.resume(returning: .live(try .init(text: value, raw: request.raw))) }
         else {
             let readings = try ([nil] + (0...request.raw.count).map { $0 }).map {
@@ -513,16 +509,6 @@ private final class Harness {
             try await resolve(readings[request.raw] ?? request.raw)
             flushWake()
         }
-    }
-    func resolveReading(_ decided: DirectBackfill.Reading, alternate: DirectBackfill.Reading?, frequencies: WordFrequencies) async throws {
-        try await waitForRequest()
-        let (request, continuation) = requests.removeFirst()
-        if let separator = request.separator {
-            let result = try DirectBackfill.resolve(word: .init(raw: request.raw, separator: separator), before: request.before,
-                previous: request.recent, decided: decided, alternate: alternate, frequencies: frequencies)
-            continuation.resume(returning: .boundary(result))
-        } else { continuation.resume(returning: .live(try .init(text: decided.text, raw: request.raw))) }
-        try await settle()
     }
     func flushWake() {
         while wakeCount > 0 {
@@ -1151,7 +1137,7 @@ struct DirectInputQA {
 
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             let pid = h.pid
             let field = AXUIElementCreateApplication(pid)
             var routes: [Bool] = []
@@ -1344,7 +1330,7 @@ struct DirectInputQA {
             h.focusChecks.hostBundleID = "notion.id"
             h.input.enableForQA()
             h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.text = "앞 "
             h.type(keys)
             try await h.waitForWake()
@@ -1490,7 +1476,7 @@ struct DirectInputQA {
                 let h = Harness(nativeMode: native)
                 self.h = h
                 h.input.enableForQA()
-                h.input.configure(live: true, fixedEnglish: false, backfill: true)
+                h.input.configure(live: true, fixedEnglish: false)
                 let pid = h.pid
                 monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
                     h.input.updateRoute(target, known: known)
@@ -2035,7 +2021,7 @@ struct DirectInputQA {
             let h = Harness(nativeMode: route != .direct)
             h.focusChecks.hostBundleID = route == .kakaoTalk ? "com.kakao.KakaoTalkMac" : nil
             h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: english, backfill: true)
+            h.input.configure(live: true, fixedEnglish: english)
             let field = AXUIElementCreateApplication(h.pid)
             switch route {
             case .direct, .native: break
@@ -2367,7 +2353,7 @@ struct DirectInputQA {
         print("PASS native/Direct first-key-during-recheck retains routing across Space and a following Hangul word")
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.type("o"); try await h.waitForRequest()
             try require(h.text == "ㅐ", "The continuity fixture did not start with Korean O")
             h.input.beginRouteCheck()
@@ -2384,7 +2370,7 @@ struct DirectInputQA {
         print("PASS native/Direct same-field recheck preserves the full oncast word with no retained keys")
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.type("o"); try await h.resolve("o")
             h.input.beginRouteCheck(); h.flushWake()
             try require(h.text == "ㅐ", "An unconfirmed route applied a ready correction")
@@ -2395,7 +2381,7 @@ struct DirectInputQA {
         }
         do {
             let h = Harness(); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.type("o"); try await h.waitForRequest(); h.input.beginRouteCheck()
             h.type("ncast so"); try await h.resolve("o")
             let field = AXUIElementCreateApplication(h.pid)
@@ -2407,7 +2393,7 @@ struct DirectInputQA {
         }
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.type("o"); try await h.waitForRequest(); h.input.beginRouteCheck()
             h.text = "" // The host moved to a different field in the same application.
             h.type("n")
@@ -2422,7 +2408,7 @@ struct DirectInputQA {
         print("PASS rechecking suspends writes, resumes ready output, retains Space suffixes and cancels actual field changes")
         do {
             let h = Harness(); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.focusChecks.textEligible = false
             h.type("o"); try await h.settle()
             h.focusChecks.textEligible = true
@@ -2513,7 +2499,7 @@ struct DirectInputQA {
         _ = try session.append("d")
         try require(session.displayed == "안녕", "Korean decision did not carry to the next physical key")
         session.beginBoundary(" ")
-        _ = try session.finish(.init(text: "안녕", replacement: nil, next: nil), for: session.snapshot)
+        _ = try session.finish(.init(text: "안녕"), for: session.snapshot)
         _ = try session.append("claude")
         try require(session.displayed == "claude", "The next English word inherited Korean mode")
         session.reset()
@@ -2766,7 +2752,7 @@ struct DirectInputQA {
         }
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.focusChecks.failsAX = true
             h.type("d"); try await h.settle()
             let refreshes = h.routeRefreshes
@@ -2784,7 +2770,7 @@ struct DirectInputQA {
 
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             let monitor = InputRouteMonitor(sourceID: "QA", checking: {}, changed: { _, _, _ in })
             let field = AXUIElementCreateApplication(h.pid)
             let target = DirectFocus(pid: h.pid, field: field, window: field, commands: .keyBindings)
@@ -2807,7 +2793,7 @@ struct DirectInputQA {
 
         for native in [false, true] {
             let h = Harness(nativeMode: native); h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             let monitor = InputRouteMonitor(sourceID: "QA", checking: {}, changed: { _, _, _ in })
             let field = AXUIElementCreateApplication(h.pid)
             var search = DirectFocus(pid: h.pid, field: field, window: nil, commands: .keyBindings)
@@ -2830,7 +2816,7 @@ struct DirectInputQA {
 
         for live in [false, true] {
             let h = Harness(nativeMode: true); h.input.enableForQA()
-            h.input.configure(live: live, fixedEnglish: live ? nil : false, backfill: true)
+            h.input.configure(live: live, fixedEnglish: live ? nil : false)
             h.focusChecks.blockFirstCapture()
             h.type("chrome"); h.key(" ", code: 49); h.type("claude"); h.key("\r", code: 36)
             let expected = live ? "chrome claude" : try HangulComposer.compose("chrome") + " " + HangulComposer.compose("claude")
@@ -2842,7 +2828,7 @@ struct DirectInputQA {
         }
         do {
             let h = Harness(nativeMode: true); h.input.enableForQA()
-            h.input.configure(live: false, fixedEnglish: false, backfill: false)
+            h.input.configure(live: false, fixedEnglish: false)
             h.type("chrome"); try await h.resolve("c"); try await h.resolve("chrome"); h.flushWake()
             try require(h.text == (try HangulComposer.compose("chrome")), "Basic mode stopped using its configured preview")
             h.key("\r", code: 36)
@@ -2932,58 +2918,28 @@ struct DirectInputQA {
             try require(h.text.isEmpty && h.errors.isEmpty, "A stress result crossed the last Enter")
         }
 
-        let backfillFrequencies = try JSONDecoder().decode(WordFrequencies.self,
-            from: Data("{\"english\":{\"to\":6,\"go\":6},\"korean\":{\"새\":6,\"해\":6}}".utf8))
-        let first = DirectBackfill.Reading(text: "새", probabilities: ["새": 0.6, "to": 0.4])
-        let second = DirectBackfill.Reading(text: "해", probabilities: ["해": 0.6, "go": 0.4])
-        let alternative = DirectBackfill.Reading(text: "go", probabilities: ["go": 0.6, "해": 0.4])
-        let anchor = DirectBackfill.Reading(text: "home", probabilities: ["home": 0.99, "ㅗㅐㅡㄷ": 0.01])
-        do {
-            let h = Harness(); h.input.enableForQA()
-            h.type("to"); h.key(" ", code: 49); h.type("go"); h.key(" ", code: 49)
-            h.type("home"); h.key(" ", code: 49); h.type("chrome")
-            try require(h.text == "to go home chrome", "Three completed words blocked ongoing typing")
-            try await h.resolve("t")
-            try await h.resolveReading(first, alternate: nil, frequencies: backfillFrequencies); h.flushWake()
-            try require(h.text == "새 go home chrome", "The first late result damaged later completed words")
-            try await h.resolveReading(second, alternate: alternative, frequencies: backfillFrequencies); h.flushWake()
-            try require(h.text == "새 해 home chrome", "The second late result lost the suffix")
-            try await h.resolveReading(anchor, alternate: anchor, frequencies: backfillFrequencies); h.flushWake()
-            try require(h.text == "to go home chrome", "Ordered late backfill did not restore the English chain")
-            try await h.resolve("chrome"); h.flushWake(); h.input.reset()
-        }
         for pressEnterBeforeResult in [false, true] {
             let h = Harness(); h.input.enableForQA(); h.text = "prompt $ "
-            h.type("to"); h.key(" ", code: 49)
-            try await h.resolve("t")
-            try await h.resolveReading(first, alternate: nil, frequencies: backfillFrequencies)
-            h.flushWake()
-            h.key(" ", code: 49)
-            h.type("go"); h.key(" ", code: 49)
-            try await h.resolve("g")
-            try await h.resolveReading(second, alternate: alternative, frequencies: backfillFrequencies)
-            h.flushWake()
-            try require(h.text == "prompt $ 새  해 ", "The pipeline lost the words or double space")
+            h.type("to"); h.key(" ", code: 49); h.key(" ", code: 49); h.type("go"); h.key(" ", code: 49)
             h.type("home"); h.key(" ", code: 49)
-            if pressEnterBeforeResult { h.key("\r", code: 36) }
-            else { h.type("chr") }
-            try await h.resolve("h")
+            try require(h.text == "prompt $ to  go home ", "Three completed words blocked ongoing typing")
+            try await h.resolve("t")
+            try await h.resolve("새"); h.flushWake()
+            try require(h.text == "prompt $ 새  go home ", "The first late result damaged later completed words")
+            try await h.resolve("해"); h.flushWake()
+            if pressEnterBeforeResult { h.key("\r", code: 36) } else { h.type("chr") }
+            try await h.resolve("home"); h.flushWake()
             if pressEnterBeforeResult {
-                h.flushWake()
                 try require(h.submitted == ["prompt $ 새  해 home "] && h.text.isEmpty && h.errors.isEmpty,
                             "A late result edited a submitted line")
             } else {
-                try await h.resolveReading(anchor, alternate: anchor, frequencies: backfillFrequencies)
-                h.flushWake()
-                try require(h.text == "prompt $ to  go home chr" && h.errors.isEmpty,
-                            "Backfill corrupted the prompt, spaces, or newly typed suffix")
-                h.key("\r", code: 36)
-                try require(h.submitted == ["prompt $ to  go home chr"], "Enter was delayed or duplicated after backfill")
-                try await h.resolve("chr")
+                try require(h.text == "prompt $ 새  해 home chr" && h.errors.isEmpty,
+                            "A later word changed the words before it, the double space, or the letters after it")
+                try await h.resolve("chr"); h.flushWake()
             }
             h.input.reset()
         }
-        print("PASS nonblocking backfill: prompt, double space and current suffix preserved; Enter cancels late edits")
+        print("PASS late word results: prompt, double space and current suffix preserved; earlier words stay; Enter cancels late edits")
 
         try languageChecks()
         let resources = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -3003,12 +2959,13 @@ struct DirectInputQA {
         try await registeredEntityChecks(runtime, settings: settings)
         try await userEntityChecks(runtime, settings: settings, directory: directory,
                                    frequencies: WordFrequencies.load(resources.appendingPathComponent("rule-lexicon.json")))
-        try policyChecks()
-        for (keys, expected) in [("to go home", "to go home "),
-                                  ("so rkqtdmfh rkatk", "내 값으로 감사 "),
+        try staleDecisionCheck()
+        for (keys, expected) in [("to go home", "새 해 home "),
+                                  ("so todo list qhk", "내 todo list 봐 "),
+                                  ("so todo list", "내 todo list "),
                                   ("togo qhr aksgdl qkedmtpdy", "새해 복 많이 받으세요 "),
                                   ("Let's go home", "Let's go home ")] {
-            // Alphabetic tokens exercise the same model and backfill path as the tap.
+            // Alphabetic tokens exercise the same model path as the tap.
             // Apostrophes are delivered as separate boundaries below.
             var session = DirectSession(), host = ""
             for character in keys + " " {
@@ -3025,9 +2982,6 @@ struct DirectInputQA {
                         throw DirectFailure(detail: "The real model boundary went stale without input")
                     }
                     apply(edit, to: &host)
-                    if keys == "to go home" {
-                        print("MODEL_BOUNDARY \(request.raw) -> \(host) rewrite=\(result.replacement != nil) retained=\(result.next?.words.count ?? 0)")
-                    }
                 } else {
                     session.recordSeparator(String(character))
                     host += String(character)
@@ -3148,7 +3102,7 @@ struct DirectInputQA {
             try resume()
             try require(enables == 1, "An already enabled tap was unnecessarily restarted")
             h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.input.beginRouteCheck()
             h.type("dkssud")
             let field = AXUIElementCreateApplication(h.pid)
@@ -3476,7 +3430,7 @@ struct DirectInputQA {
                     h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
                 }
             }
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             h.text = "앞 "
             h.type("ajrdj"); h.key("T", flags: .maskShift); h.type("ekggg")
             try require(h.text == "앞 먹었닿ㅎㅎ", "\(bundleID) did not compose the fixture: \(h.text)")
@@ -3729,7 +3683,7 @@ struct DirectInputQA {
         h.focusChecks.hostBundleID = "notion.id"
         h.input.enableForQA()
         h.input.updateRoute(try h.focusChecks.capture(h.pid), known: true)
-        h.input.configure(live: true, fixedEnglish: false, backfill: true)
+        h.input.configure(live: true, fixedEnglish: false)
         h.key("x")
         try require(h.text == "ㅌ" && h.nativeReplacements == 1 && h.outputEventCount == 0,
                     "The first Notion key did not use its actual IMK callback")
@@ -3768,7 +3722,7 @@ struct DirectInputQA {
             let h = Harness(nativeMode: true)
             h.focusChecks.hostBundleID = slack
             h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             let field = AXUIElementCreateApplication(h.pid)
             var route = DirectFocus(pid: h.pid, field: field, window: field,
                                     commands: DirectFocus.commands(role: kAXTextFieldRole, writable: true, host: slack))
@@ -3816,7 +3770,7 @@ struct DirectInputQA {
             let h = Harness(nativeMode: true)
             h.focusChecks.hostBundleID = host
             h.input.enableForQA()
-            h.input.configure(live: true, fixedEnglish: false, backfill: true)
+            h.input.configure(live: true, fixedEnglish: false)
             let field = AXUIElementCreateApplication(h.pid)
             let terminal = try DirectFocus.isWebTerminal(field, read: classes(["xterm-helper-textarea"]))
             var route = DirectFocus(pid: h.pid, field: field, window: field,
@@ -3915,63 +3869,15 @@ struct DirectInputQA {
         host += edit.text
     }
 
-    static func policyChecks() throws {
-        let frequencies = try JSONDecoder().decode(WordFrequencies.self,
-            from: Data("{\"english\":{\"to\":6,\"go\":6,\"so\":6},\"korean\":{\"새\":6,\"해\":6,\"내\":6}}".utf8))
-        func reading(_ text: String, raw: String, confidence: Double) throws -> DirectBackfill.Reading {
-            let other = text == raw ? try HangulComposer.compose(raw) : raw
-            return .init(text: text, probabilities: [text: confidence, other: 1 - confidence])
-        }
-        var session = DirectSession(), host = "prompt $ "
-        func word(_ raw: String, selected: String, alternate: String?, confidence: Double, separator: String = " ") throws -> DirectBackfill.Resolution {
-            apply(try session.append(raw), to: &host)
-            // Final live display and final model choice need not match while the word is being typed.
-            _ = session.accept(try .init(text: selected, raw: raw), for: session.snapshot).map { apply($0, to: &host) }
-            host += separator
-            session.beginBoundary(separator)
-            let request = session.snapshot
-            let result = try DirectBackfill.resolve(word: .init(raw: raw, separator: separator), before: request.before,
-                previous: request.recent, decided: reading(selected, raw: raw, confidence: confidence),
-                alternate: try alternate.map { try reading($0, raw: raw, confidence: confidence) }, frequencies: frequencies)
-            apply(try session.finish(result, for: request)!, to: &host)
-            return result
-        }
-        _ = try word("to", selected: "새", alternate: nil, confidence: 0.6)
-        _ = try word("go", selected: "해", alternate: "go", confidence: 0.6)
-        try require(host == "prompt $ 새 해 " && session.recent?.words.count == 2, "Ambiguous words were not retained")
-        let corrected = try word("home", selected: "home", alternate: "home", confidence: 0.99)
-        try require(corrected.replacement == "to go home" && host == "prompt $ to go home " && session.context == "to go home ",
-                    "Backfill corrupted the prompt, separators, or subsequent model context")
-        session.reset(); host = ""
-        _ = try word("to", selected: "새", alternate: nil, confidence: 0.6)
-        session.recordSeparator(" "); host += " "
-        _ = try word("go", selected: "해", alternate: "go", confidence: 0.6)
-        _ = try word("home", selected: "home", alternate: "home", confidence: 0.99)
-        try require(host == "to  go home ", "Extra spaces fell outside the owned backfill suffix")
-        session.reset(); host = ""
-        _ = try word("so", selected: "so", alternate: nil, confidence: 0.6)
-        let held = try word("rkqtdmfh", selected: "값으로", alternate: "값으로", confidence: 0.99)
-        try require(held.replacement == nil && session.recent?.confirming == .korean,
-                    "The existing sentence-initial single-word confirmation rule changed")
-        _ = try word("rkatk", selected: "감사", alternate: "감사", confidence: 0.99)
-        try require(host == "내 값으로 감사 ", "The confirming anchor did not correct the previous chain")
-        session.reset(); host = ""
-        for index in 0..<4 {
-            _ = try word("zz", selected: "zz", alternate: index == 0 ? nil : "ㅋㅋ", confidence: 0.6)
-        }
-        try require(session.recent == nil, "The reconsideration window exceeded four words")
-        session.reset(); host = ""
-        _ = try word("so", selected: "so", alternate: nil, confidence: 0.6)
-        session.recordSeparator(".")
-        try require(session.recent == nil, "Punctuation retained an invalid editable suffix")
+    static func staleDecisionCheck() throws {
+        var session = DirectSession()
         _ = try session.append("word")
         session.beginBoundary(" ")
         let old = session.snapshot
         session.reset()
         _ = try session.append("chrome")
-        try require(try session.finish(.init(text: "chrome", replacement: "late", next: nil), for: old) == nil,
-                    "A canceled backfill changed the new cursor's word")
-        print("PASS existing backfill rules: two alternate chains, confirming anchor, four-word limit, spaces, punctuation, prompt/context preservation, stale result")
+        try require(try session.finish(.init(text: "ㅈㅐㄱㅇ"), for: old) == nil, "A canceled decision changed the new cursor's word")
+        print("PASS stale decision: a word decided after the cursor moved changes nothing")
     }
 
     static func languageChecks() throws {
@@ -3980,17 +3886,17 @@ struct DirectInputQA {
         _ = try session.append("dk")
         try require(session.displayed == "아", "The previous Korean source did not compose immediately")
         session.beginBoundary(" ")
-        _ = try session.finish(.init(text: "아", replacement: nil, next: nil), for: session.snapshot)
+        _ = try session.finish(.init(text: "아"), for: session.snapshot)
         _ = try session.append("s")
         try require(session.displayed == "ㄴ", "A word boundary reset the preferred language to English")
         session.reset()
         _ = try session.append("r")
         try require(session.displayed == "ㄱ", "Navigation reset the remembered input language")
         session.reset()
-        func confirm(_ raw: String, text: String, language: DirectBackfill.Language?) throws {
+        func confirm(_ raw: String, text: String, language: DirectLanguage?) throws {
             _ = try session.append(raw)
             session.beginBoundary(" ")
-            _ = try session.finish(.init(text: text, replacement: nil, next: nil, confirmedLanguage: language), for: session.snapshot)
+            _ = try session.finish(.init(text: text, confirmedLanguage: language), for: session.snapshot)
         }
         for _ in 0..<3 { try confirm("gksrmf", text: "한글", language: .korean) }
         try confirm("home", text: "home", language: .english)
@@ -4002,13 +3908,13 @@ struct DirectInputQA {
         _ = try session.append("c")
         try require(session.displayed == "c", "English-dominant typing still started in Korean")
         session.reset()
-        let frequencies = try JSONDecoder().decode(WordFrequencies.self, from: Data("{\"english\":{},\"korean\":{}}".utf8))
-        let short = try DirectBackfill.resolve(word: .init(raw: "to", separator: " "), before: "", previous: nil,
-            decided: .init(text: "새", probabilities: ["새":0.99,"to":0.01]), alternate: nil, frequencies: frequencies)
-        let mixed = try DirectBackfill.resolve(word: .init(raw: "AIfh", separator: " "), before: "", previous: nil,
-            decided: .init(text: "AI로", probabilities: ["AI로":0.99,"AIfh":0.01]), alternate: nil, frequencies: frequencies)
-        try require(short.confirmedLanguage == nil && mixed.confirmedLanguage == nil,
-                    "A short or mixed word changed the preferred input language")
+        func language(_ raw: String, _ text: String, _ confidence: Double) throws -> DirectLanguage? {
+            try DirectReading(text: text, probabilities: [text: confidence]).confirmedLanguage(raw: raw)
+        }
+        try require(try language("home", "home", 0.95) == .english && language("gksrmf", "한글", 0.95) == .korean,
+                    "A sure word did not count toward the preferred input language")
+        try require(try language("to", "새", 0.99) == nil && language("AIfh", "AI로", 0.99) == nil && language("home", "home", 0.94) == nil,
+                    "A short, mixed or unsure word changed the preferred input language")
         let suite = "HannyeongDirectLanguageQA." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -4026,7 +3932,7 @@ struct DirectInputQA {
         try require(invalidPreferenceRejected, "An invalid native language preference was silently replaced")
         _ = try DirectInputSource.initialLanguage(for: "com.yeop.inputmethod.Hannyeong")
         print("PASS native startup language: existing domain read without suite initialization, true/false/unset and invalid preference")
-        print("PASS sticky input language: initial Korean, word/navigation/Enter retention, four-word majority, short/mixed-word exclusion, stored language and ABC source")
+        print("PASS sticky input language: initial Korean, word/navigation/Enter retention, four-word majority, short/mixed/unsure-word exclusion, stored language and ABC source")
     }
 
 }

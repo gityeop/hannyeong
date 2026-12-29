@@ -7,9 +7,6 @@ enum CompositionPreviewSettings {
         defaults.object(forKey: liveEnabledKey) as? Bool ?? true
     }
 }
-enum PriorWordCorrectionSettings {
-    static func enabled(in defaults: UserDefaults) -> Bool { true }
-}
 enum LocalModelService {
     static func client() throws -> Int { 0 }
     static func wordFrequencies() throws -> Int { 0 }

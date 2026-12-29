@@ -364,9 +364,9 @@ public enum HannyeongSourceID {
 
 enum DirectInputSource {
     static let direct = "com.yeop.inputmethod.HannyeongDirectSource"
-    static func initialLanguage(for id: String, defaults: UserDefaults = .standard) throws -> DirectBackfill.Language {
+    static func initialLanguage(for id: String, defaults: UserDefaults = .standard) throws -> DirectLanguage {
         if id == direct {
-            if let saved = defaults.string(forKey: "direct.preferredLanguage"), let language = DirectBackfill.Language(rawValue: saved) { return language }
+            if let saved = defaults.string(forKey: "direct.preferredLanguage"), let language = DirectLanguage(rawValue: saved) { return language }
             return .korean
         }
         if id == "com.yeop.inputmethod.Hannyeong" {
@@ -381,7 +381,7 @@ enum DirectInputSource {
         let languages = Unmanaged<CFArray>.fromOpaque(value).takeUnretainedValue() as! [String]
         return languages.contains("ko") ? .korean : .english
     }
-    static func nativeLanguage(_ preference: CFPropertyList?) throws -> DirectBackfill.Language {
+    static func nativeLanguage(_ preference: CFPropertyList?) throws -> DirectLanguage {
         guard let preference else { return .korean }
         guard let english = preference as? Bool else {
             throw DirectFailure(detail: "The native input language preference is not a Boolean.")

@@ -32,7 +32,7 @@ struct LearnedWordsQA {
         let corrections = personal.appendingPathComponent("corrections.json")
         let runtime = DirectRuntime(client: plain.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: store)
 
-        func read(_ raw: String, _ before: String, _ runtime: DirectRuntime) async throws -> DirectBackfill.Resolution {
+        func read(_ raw: String, _ before: String, _ runtime: DirectRuntime) async throws -> DirectResolution {
             guard case .boundary(let result) = try await runtime.decide(.init(revision: 1, raw: raw, before: before, separator: " ")) else {
                 throw DirectFailure(detail: "No boundary decision")
             }
@@ -138,10 +138,10 @@ struct LearnedWordsQA {
         await plain.learn(raw: "sus", before: "", text: "sus")
         try require(store.entries.count == 1, "A runtime without a store learned a word")
 
-        // The next Korean word does not reopen a learned reading, and the scores in the record stay the model's.
+        // A learned reading does not set the language the next word starts in, and the scores in the record stay the model's.
         let first = try await read("sns", "", runtime)
-        try require(first.next == nil && first.confirmedLanguage == nil && (first.basis?.koreanScore ?? 0) > 0.5,
-                    "A learned reading is open to the next word, or its scores were replaced")
+        try require(first.confirmedLanguage == nil && (first.basis?.koreanScore ?? 0) > 0.5,
+                    "A learned reading set the typing language, or its scores were replaced")
 
         // The off switch, another model, a saved correction, a switch back, and an acronym the rule answers.
         defaults.set(false, forKey: LearnedWordStore.enabledKey)

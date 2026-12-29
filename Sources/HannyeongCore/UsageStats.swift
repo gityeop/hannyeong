@@ -6,7 +6,7 @@ public struct UsageCounts: Codable, Equatable, Sendable {
     public var words = 0
     /// A word's language differed from the word before it: one 한/영 key press the user did not make.
     public var autoSwitches = 0
-    /// Already committed words rewritten once the next word made the language clear.
+    /// Words an older version rewrote after they were finished. Nothing adds to it; earlier counts stay in the totals.
     public var priorWordCorrections = 0
     /// Right Command single tap turned a typed word into the other language instead of retyping it.
     public var commandToggles = 0
@@ -15,7 +15,7 @@ public struct UsageCounts: Codable, Equatable, Sendable {
     /// Selected text converted to the other keyboard layout.
     public var selectionConversions = 0
 
-    /// Assumed seconds each action saves. Shown verbatim in Settings so the estimate is never hidden.
+    /// Assumed seconds each action saves. Settings shows the ones still counted, so the estimate is never hidden.
     public enum Assumption {
         public static let autoSwitch = 1.0
         public static let priorWordCorrection = 3.0
@@ -91,7 +91,7 @@ public struct UsageRecord: Codable, Equatable, Sendable {
 /// Process-wide recorder. Writes to a local file only; nothing here touches the network.
 public final class UsageStats: @unchecked Sendable {
     public enum Event: Sendable {
-        case priorWordCorrection, commandToggle, candidateCorrection, selectionConversion
+        case commandToggle, candidateCorrection, selectionConversion
     }
 
     public static let enabledKey = "stats.enabled"
@@ -135,7 +135,6 @@ public final class UsageStats: @unchecked Sendable {
         guard isEnabled else { return }
         var delta = UsageCounts()
         switch event {
-        case .priorWordCorrection: delta.priorWordCorrections = 1
         case .commandToggle: delta.commandToggles = 1
         case .candidateCorrection: delta.candidateCorrections = 1
         case .selectionConversion: delta.selectionConversions = 1

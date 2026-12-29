@@ -9,8 +9,6 @@ public struct TrainingEvent: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         /// A finished word as it stands in the host.
         case word
-        /// Words already finished were rewritten once the next word made the language clear.
-        case priorWordRewrite = "prior_word_rewrite"
         case languageToggle = "language_toggle"
         /// Escape put the typed keys back.
         case forceOriginal = "force_original"

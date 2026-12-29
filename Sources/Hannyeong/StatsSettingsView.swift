@@ -90,7 +90,7 @@ struct StatsSettingsView: View {
     @AppStorage(UsageStats.enabledKey) private var recordingEnabled = true
     @State private var confirmReset = false
 
-    private static let assumption = "추정 기준: 자동 전환 1초, 앞 단어 교정 3초, 오른쪽 ⌘ 전환·후보 선택 2초, 선택 영역 변환 3초"
+    private static let assumption = "추정 기준: 자동 전환 1초, 오른쪽 ⌘ 전환·후보 선택 2초, 선택 영역 변환 3초"
 
     var body: some View {
         ScrollView {

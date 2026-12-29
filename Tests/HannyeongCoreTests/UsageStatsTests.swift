@@ -36,13 +36,12 @@ final class UsageStatsTests: XCTestCase {
         let (stats, _) = try stats()
         stats.recordWord(korean: true, automatic: true, app: nil)
         stats.recordWord(korean: false, automatic: true, app: nil)
-        stats.record(.priorWordCorrection, app: nil)
         stats.record(.commandToggle, app: nil)
         stats.record(.candidateCorrection, app: nil)
         stats.record(.selectionConversion, app: nil)
         let total = stats.snapshot().total
-        XCTAssertEqual(total.helps, 5)
-        XCTAssertEqual(total.savedSeconds, 1 + 3 + 2 + 2 + 3)
+        XCTAssertEqual(total.helps, 4)
+        XCTAssertEqual(total.savedSeconds, 1 + 2 + 2 + 3)
     }
 
     func testCountsPersistWithoutText() throws {
@@ -73,6 +72,28 @@ final class UsageStatsTests: XCTestCase {
         let record = try JSONDecoder().decode(UsageRecord.self, from: data)
         XCTAssertEqual(record.days["2026-12-01"]?.words, 3)
         XCTAssertEqual(record.days["2026-12-01"]?.autoSwitches, 0)
+    }
+
+    /// Versions up to 0.4.36 counted words they rewrote after the next word.
+    func testCountsOfRemovedPriorWordCorrectionStayInTheTotals() throws {
+        let (stats, url) = try stats()
+        let counts = #"{"words":40,"autoSwitches":5,"priorWordCorrections":7,"commandToggles":2,"candidateCorrections":1,"selectionConversions":1}"#
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"days":{"2026-12-01":\#(counts)},"apps":{"com.example.chat":\#(counts)}}"#.utf8).write(to: url)
+        XCTAssertEqual(stats.snapshot().total.helps, 16)
+        XCTAssertEqual(stats.snapshot().total.savedSeconds, 35)
+
+        // The next word written to the same file keeps them.
+        let day = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 2)))
+        stats.recordWord(korean: true, automatic: true, app: "com.example.chat", at: day)
+        stats.record(.commandToggle, app: "com.example.chat", at: day)
+        stats.flush()
+        let reloaded = UsageStats(url: url, defaults: UserDefaults(suiteName: UUID().uuidString)!).snapshot()
+        XCTAssertEqual(reloaded.days["2026-12-01"]?.priorWordCorrections, 7)
+        XCTAssertEqual(reloaded.days["2026-12-02"]?.priorWordCorrections, 0)
+        XCTAssertEqual(reloaded.apps["com.example.chat"]?.priorWordCorrections, 7)
+        XCTAssertEqual(reloaded.total.words, 41)
+        XCTAssertEqual(reloaded.total.helps, 17)
     }
 
     func testKoreanDetection() {

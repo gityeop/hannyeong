@@ -54,7 +54,7 @@ final class NativeInputEngine: NSObject {
                 name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
                 name: UserDefaults.didChangeNotification, object: nil)
-            configure()
+            engine?.configure(live: true, fixedEnglish: nil)
             synchronizeSource()
             DiagnosticLog.shared.record("engine", ["state": "prepared"])
             logger.notice("Shared nonblocking typing engine prepared; no IMK key queue or committed-text confirmation")
@@ -63,7 +63,6 @@ final class NativeInputEngine: NSObject {
 
     func refreshConfiguration(savePanel: NativeSheetReplacement?) {
         self.savePanel = savePanel
-        configure()
         synchronizeSource()
     }
 
@@ -145,14 +144,7 @@ final class NativeInputEngine: NSObject {
         }
     }
     @objc private func preferencesChanged() {
-        configure()
         if !liveDetectionEnabled { synchronizeSource() }
-    }
-    private func configure() {
-        let defaults = UserDefaults.standard
-        engine?.configure(live: true,
-            fixedEnglish: nil,
-            backfill: PriorWordCorrectionSettings.enabled(in: defaults))
     }
 
     private func synchronizeSource() {

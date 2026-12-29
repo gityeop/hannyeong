@@ -18,7 +18,7 @@ Hannyeong is a macOS input method for people who type both Korean and English on
 
 In a blank document, type `dkssud`. The composing text reads `안녕` before you press Space. English words may also appear in Hangul until you press Space or Return.
 
-Some words are ambiguous. Typing `to go ` can initially produce `새 해 `. Finish `home` with a space and the preceding words can change to `to go`. Revising previous words requires Accessibility access. You can disable this in **설정 → 일반 → 앞 단어 자동 교정** and keep automatic conversion of the current word.
+Some words are ambiguous: `to go ` can produce `새 해 `. A finished word stays as it is, whatever you type next. Press Right Command to switch it. Detecting the language as you type and Right Command both require Accessibility access.
 
 | Key | Action |
 | --- | --- |
@@ -30,7 +30,7 @@ After you switch the same word twice, Hannyeong uses your choice from then on wh
 
 ## Compatibility and privacy
 
-[Version 0.4.30](https://github.com/gityeop/hannyeong/releases/tag/v0.4.30) improved typing in Keynote, Pages and Numbers. In those apps, language selection happens at word boundaries and earlier words stay unchanged.
+[Version 0.4.30](https://github.com/gityeop/hannyeong/releases/tag/v0.4.30) improved typing in Keynote, Pages and Numbers. In those apps, language selection happens at word boundaries.
 
 During secure input, Hannyeong switches to a system English layout. See [the password-field report and resolution](https://github.com/gityeop/hannyeong/issues/29). Language decisions and learned corrections stay on your Mac. For a word you switch with Right Command, Hannyeong saves the keys, the direction and count, the model's score and ID, and the day of last use in a file only your account can read. It never saves the text around the word, and learns nothing in password fields or at terminal password prompts. It keeps up to 500 words and deletes any unused for 180 days. The diagnostic log at `~/Library/Logs/Hannyeong/diagnostic.log` never contains typed text. Typing records are off by default, and releases have no setting to turn them on. A Mac where a development diagnostic build turned them on keeps saving words and language switches after updating to a release, only on that Mac and without password fields. Update checks and downloads use the network. You can manage them in **설정 → 정보 → 업데이트**.
 
