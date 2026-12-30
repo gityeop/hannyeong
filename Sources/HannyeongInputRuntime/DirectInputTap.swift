@@ -63,6 +63,14 @@ final class DirectInputTap {
     private var passthroughPID: Int64?
     private var passedWord: PassedWord?
     private var passedWordTask: Task<Void, Never>?
+    /// A Backspace the host handled while its field was being rechecked, and the keys typed since.
+    /// Until the field is seen to show the recorded text, keys pass and nothing is edited.
+    private struct PassedDeletion {
+        var keys: [String] = []
+        var failedChecks = 0
+    }
+    private var passedDeletion: PassedDeletion?
+    private var passedDeletionTask: Task<Void, Never>?
     private var functionKeysHeld: Set<Int64> = []
     private var session = DirectSession()
     private var focus: DirectFocus?
@@ -182,6 +190,7 @@ final class DirectInputTap {
         updateRoute(DirectFocus(pid: getpid() + 1234, field: element, window: element, commands: .keyBindings), known: true)
     }
     var checksPassedWordForQA: Bool { passedWordTask != nil }
+    var checksPassedDeletionForQA: Bool { passedDeletionTask != nil }
     func completeSingleTapForQA() { singleReady = true; try! wake() }
     #endif
 
@@ -294,6 +303,7 @@ final class DirectInputTap {
     func reset(afterHostKey event: CGEvent? = nil, end: String = "context-left") {
         recordUnfinishedWords(end: end)
         finishSwitchedWord(escaped: end == "escape")
+        passedDeletion = nil
         cancelRightCommand()
         closeFeedback()
         generation += 1
@@ -337,7 +347,7 @@ final class DirectInputTap {
     /// only when a decision already confirmed this field, so letters that followed the focus into
     /// another field, such as a password field, are left out.
     private func recordUnfinishedWords(end: String) {
-        guard recorder.isEnabled, nativeClientRoute || (focus != nil && !routeChecking) else { return }
+        guard recorder.isEnabled, fieldIsConfirmed else { return }
         for word in session.unfinishedWords {
             var event = trainingEvent(.word, word: word.id)
             event.raw = word.raw
@@ -351,7 +361,7 @@ final class DirectInputTap {
         }
     }
 
-    private var fieldIsConfirmed: Bool { nativeClientRoute || (focus != nil && !routeChecking) }
+    private var fieldIsConfirmed: Bool { nativeClientRoute || (focus != nil && !routeChecking && passedDeletion == nil) }
 
     private func rememberSwitchedWord(from first: DirectSession.FeedbackTarget) {
         guard learnSwitch != nil, let target = session.feedbackTarget else { return }
@@ -448,7 +458,8 @@ final class DirectInputTap {
         routeKnown = known
         routeChecking = false
         if enabled, known, target != nil {
-            if ready != nil { do { try wake() } catch { stop(error) } }
+            if passedDeletion != nil { checkPassedDeletion() }
+            else if ready != nil { do { try wake() } catch { stop(error) } }
             else if passedWord != nil { checkPassedLetters() }
             else { requestDecision() }
         }
@@ -507,6 +518,67 @@ final class DirectInputTap {
         recorder.wordBegan(session.currentWordID, host: textRoute?.pid)
         DiagnosticLog.shared.record("first-word", ["state": "composed", "app": .app(pid_t(exactly: word.pid))])
         requestDecision()
+    }
+
+    /// A Backspace while the field is rechecked. The host has it already and deletes a whole syllable.
+    private func rememberPassedDeletion() -> Bool {
+        // A terminal does not show its line as the field's text. Notion replaces text through its input client.
+        guard session.takesPassedBackspace, let route = textRoute, route.commands == .keyBindings, !usesNativeText else { return false }
+        session.recordPassedBackspace()
+        passedDeletion = PassedDeletion()
+        ready = nil
+        lastDecided = nil
+        previewChanged(session.raw, session.displayed)
+        checkPassedDeletion()
+        return true
+    }
+
+    /// A key the host is given while its field is rechecked.
+    private func recordPassedKey(_ text: String, nativeClient: Bool = false) {
+        if KeyboardInput.isWordKey(text) {
+            let began = session.raw.isEmpty
+            session.recordPassedLetters(text)
+            if began { recorder.wordBegan(session.currentWordID, host: textRoute?.pid) }
+        }
+        else if text.isEmpty { return }
+        else if !session.raw.isEmpty { session.beginBoundary(text) }
+        else { session.recordSeparator(text) }
+        if nativeClient { advanceNativeText(text.utf16.count) }
+    }
+
+    /// Goes on with the word once the confirmed field shows exactly the recorded text at its caret. A
+    /// selection, another text or a field that cannot be read leaves what the host shows.
+    private func checkPassedDeletion() {
+        guard enabled, passedDeletion != nil, passedDeletionTask == nil, !routeChecking, let route = textRoute else { return }
+        let check = checkPassedWord, expected = session.ownedText, revision = session.revision
+        passedDeletionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let result = check(route, expected)
+            await MainActor.run {
+                self.passedDeletionTask = nil
+                guard self.enabled, let deletion = self.passedDeletion else { return }
+                guard self.session.revision == revision, !self.routeChecking,
+                      self.textRoute?.matches(route) == true else { self.checkPassedDeletion(); return }
+                switch result {
+                case .found:
+                    self.passedDeletion = nil
+                    DiagnosticLog.shared.record("backspace", ["state": "kept-word", "app": .app(route.pid)])
+                    // The answer for an earlier word may have come meanwhile.
+                    if self.ready != nil { do { try self.wake() } catch { self.stop(error) } }
+                    else { self.requestDecision() }
+                case .failed(let failure):
+                    self.passedDeletion!.failedChecks += 1
+                    // A busy app shows the last key late, and no key may follow it.
+                    if self.passedDeletion!.failedChecks < 3, failure != .textSelected { self.checkPassedDeletion(); return }
+                    DiagnosticLog.shared.record("backspace", ["state": "left-as-shown", "reason": .code(failure.code), "app": .app(route.pid)])
+                    let routing = self.routingEvent
+                    self.reset()
+                    self.routingEvent = routing
+                    for key in deletion.keys { self.recordPassedKey(key) }
+                    self.requestDecision()
+                }
+            }
+        }
     }
 
     /// Listen-only: see command openers even if an earlier shortcut handler consumes them.
@@ -818,27 +890,20 @@ final class DirectInputTap {
             passthroughPID = nil
             leavePassedWord()
         }
-        if !nativeClientRoute, routeChecking, textRoute != nil, !passthroughWord {
+        if !nativeClientRoute, routeChecking || passedDeletion != nil, textRoute != nil, !passthroughWord {
             if type == .keyDown {
-                if !modifiers.isEmpty || [36, 76, 48, 51, 53, 117, 115, 119, 116, 121, 123, 124, 125, 126].contains(code) {
+                if code == 51, modifiers.isEmpty, rememberPassedDeletion() {}
+                else if !modifiers.isEmpty || [36, 76, 48, 51, 53, 117, 115, 119, 116, 121, 123, 124, 125, 126].contains(code) {
                     reset(afterHostKey: event)
                 } else {
                     do {
                         let text = try keyboard.text(event)
-                        let letters = KeyboardInput.isWordKey(text)
-                        if letters {
-                            try rememberRoute(event)
-                            let began = session.raw.isEmpty
-                            session.recordPassedLetters(text)
-                            if began { recorder.wordBegan(session.currentWordID, host: textRoute?.pid) }
-                            if nativeClient { advanceNativeText(text.utf16.count) }
-                        }
-                        else if !session.raw.isEmpty, !text.isEmpty {
-                            session.beginBoundary(text)
-                            if nativeClient { advanceNativeText(text.utf16.count) }
-                        } else if !text.isEmpty {
-                            session.recordSeparator(text)
-                            if nativeClient { advanceNativeText(text.utf16.count) }
+                        if KeyboardInput.isWordKey(text) { try rememberRoute(event) }
+                        recordPassedKey(text, nativeClient: nativeClient)
+                        if passedDeletion != nil {
+                            passedDeletion!.keys.append(text)
+                            passedDeletion!.failedChecks = 0
+                            checkPassedDeletion()
                         }
                     } catch { stop(error) }
                 }
@@ -942,7 +1007,7 @@ final class DirectInputTap {
 
     private func applyWake(_ proxy: CGEventTapProxy?) {
         guard enabled, !openAIKeyboardIsElsewhere,
-              nativeClientRoute || (textRoute != nil && !routeChecking), functionKeysHeld.isEmpty else { return }
+              nativeClientRoute || (textRoute != nil && !routeChecking && passedDeletion == nil), functionKeysHeld.isEmpty else { return }
         if (nativeClientRoute || textRoute?.usesOpenAIKeyboardRoute == true) && IsSecureEventInputEnabled() {
             reset()
             return
@@ -1096,7 +1161,7 @@ final class DirectInputTap {
             DiagnosticLog.shared.record("model", ["state": "no-answer-for-5s"])
         }
         guard enabled, !openAIKeyboardIsElsewhere,
-              nativeClientRoute || (textRoute != nil && !routeChecking && !passthroughWord), functionKeysHeld.isEmpty,
+              nativeClientRoute || (textRoute != nil && !routeChecking && !passthroughWord && passedDeletion == nil), functionKeysHeld.isEmpty,
               !rightCommand.isPressed, !rightCommand.hasPending, feedbackTarget == nil,
               session.hasDecision, modelTask == nil, ready == nil, session.snapshot != lastDecided else { return }
         let request = session.snapshot, epoch = generation, clientOwned = nativeClientRoute
@@ -1325,7 +1390,7 @@ final class DirectInputTap {
     }
 
     private func applyReady(_ proxy: CGEventTapProxy?) throws {
-        guard !routeChecking else { return }
+        guard !routeChecking, passedDeletion == nil else { return }
         guard let (request, text, target) = ready else { return }
         ready = nil
         guard session.snapshot == request else { requestDecision(); return }
