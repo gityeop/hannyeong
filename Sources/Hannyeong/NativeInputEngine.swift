@@ -10,8 +10,8 @@ import os
 @MainActor
 protocol SelectionConverting: AnyObject {
     func convertSelection() -> Bool?
-    /// How to commit the word being composed before a click reaches its app, or nil when the click
-    /// need not wait. The clicked process is looked up only while a word is composed there.
+    /// How to commit the word being composed before a click or ⌘ shortcut reaches its app, or nil when
+    /// it need not wait. The target process is looked up only while a word is composed there.
     func commitForClick(on process: () -> pid_t?) -> (() -> Void)?
 }
 
@@ -128,6 +128,7 @@ final class NativeInputEngine: NSObject {
     func reset() { engine?.reset() }
 
     private static func clickedProcess(_ event: CGEvent) -> pid_t? {
+        if event.type == .keyDown { return pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID)) }
         let window = CGWindowID(truncatingIfNeeded: event.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent))
         guard window != 0, let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[CFString: Any]] else { return nil }
         return list.first?[kCGWindowOwnerPID] as? pid_t

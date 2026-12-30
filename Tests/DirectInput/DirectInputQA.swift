@@ -3859,16 +3859,28 @@ struct DirectInputQA {
         for event in h.released {
             try require(h.input.receive(h.proxy, event.type, event) != nil, "A released event was held again")
         }
+        // ⌘⌫ overtook the word it commits, so the iPhone deleted only that word and kept the line.
+        let deleteLine = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: true)!
+        deleteLine.flags = .maskCommand
+        h.released = []
+        releasedAtCommit = nil
+        try require(h.input.receive(h.proxy, .keyDown, deleteLine) == nil && releasedAtCommit == nil,
+                    "Command-Backspace reached iPhone Mirroring before its word was committed")
+        for _ in 0..<1000 where h.released.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        try require(releasedAtCommit == 0 && h.released.count == 1 && h.released[0].flags.contains(.maskCommand) &&
+                    h.released[0].getIntegerValueField(.keyboardEventKeycode) == 51, "The held Command-Backspace changed")
+        releasedAtCommit = nil
+        try require(h.input.receive(h.proxy, .keyDown, space) != nil && releasedAtCommit == nil, "A plain key was held")
         h.released = []
         h.commitForClick = nil
-        for event in [mouse(.leftMouseDown), mouse(.leftMouseUp), space] {
+        for event in [mouse(.leftMouseDown), mouse(.leftMouseUp), space, deleteLine] {
             try require(h.input.receive(h.proxy, event.type, event) != nil, "A click elsewhere was held")
         }
         try await Task.sleep(for: .milliseconds(100))
         try require(h.released.isEmpty && MarkedTextHost.missesClicks("com.apple.ScreenContinuity") &&
                     ["com.apple.TextEdit", "com.apple.freeform", "com.apple.iWork.Pages"].allSatisfy { !MarkedTextHost.missesClicks($0) },
                     "Clicks outside iPhone Mirroring changed")
-        print("PASS a click in iPhone Mirroring follows its committed word; other clicks pass at once")
+        print("PASS a click or Command-Backspace in iPhone Mirroring follows its committed word; elsewhere both pass at once")
     }
 
     @MainActor static func remoteScreenChecks() throws {

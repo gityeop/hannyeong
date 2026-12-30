@@ -38,9 +38,9 @@ final class DirectInputTap {
     private let convertSelection: () -> Bool?
     private let commitForClick: (CGEvent) -> (() -> Void)?
     private let releaseHeld: (CGEvent) -> Void
-    /// A click kept from its app until the word being composed there is committed, and what follows it.
+    /// A click or ⌘ shortcut kept from its app until the word being composed there is committed, and what follows it.
     private var heldEvents: [CGEvent]?
-    /// The committed text and the click travel to the iPhone separately, so the click waits this long.
+    /// The committed text and the click travel to the iPhone separately, so the click or shortcut waits this long.
     static let clickHold: TimeInterval = 0.06
     private let latencyLogger: Logger
     private var lastRoutingState: String?
@@ -764,13 +764,15 @@ final class DirectInputTap {
     }
 
     /// iPhone Mirroring never tells the input client about a click, and a word committed after the
-    /// click pulls the caret back to the word's end. So the word is committed first, outside this
+    /// click pulls the caret back to the word's end. A ⌘ shortcut overtakes the word it commits, so
+    /// ⌘⌫ deletes only the marked word. So the word is committed first, outside this
     /// callback, and the click and everything after it follow in their original order.
     private func holds(_ type: CGEventType, _ event: CGEvent) -> Bool {
         guard type != .null, type != .tapDisabledByTimeout, type != .tapDisabledByUserInput,
               event.getIntegerValueField(.eventSourceUserData) != KeyboardOutput.outputMarker else { return false }
         if heldEvents == nil {
-            guard enabled, type == .leftMouseDown, let commit = commitForClick(event), let copy = event.copy() else { return false }
+            guard enabled, type == .leftMouseDown || (type == .keyDown && event.flags.contains(.maskCommand)),
+                  let commit = commitForClick(event), let copy = event.copy() else { return false }
             heldEvents = [copy]
             // IMK IPC must not run while the event tap holds the host's key queue.
             DispatchQueue.main.async { [self] in
