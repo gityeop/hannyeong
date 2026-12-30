@@ -3,6 +3,28 @@
     <channel>
         <title>Hannyeong</title>
         <item>
+            <title>0.4.37</title>
+            <pubDate>Wed, 30 Dec 2026 23:45:06 +0900</pubDate>
+            <link>https://gityeop.github.io/hannyeong/</link>
+            <sparkle:version>200</sparkle:version>
+            <sparkle:shortVersionString>0.4.37</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>한녕 0.4.37</h2>
+<ul>
+<li><strong>오른쪽 Command로 고친 단어를 기억해, 다음에는 앞 글에 맞게 바꿔 줍니다.</strong> 설정 → 일반에서 끌 수 있습니다.</li>
+<li><strong>vpn, ssd 같은 영어 약어를 더 잘 알아봅니다.</strong></li>
+<li><strong>오른쪽 Command로 바꾼 단어 뒤에 띄어쓰기 없이 조사를 붙여 쓸 수 있습니다.</strong></li>
+<li><strong>Freeform에서 한녕이 작동하지 않던 문제를 고쳤습니다.</strong></li>
+<li><strong>Codex에서 한녕으로 바꾼 뒤 영어로만 쳐지던 문제를 고쳤습니다.</strong></li>
+<li><strong>iPhone 미러링에서 글자를 치다가 다른 곳을 클릭하면 밑줄이 남거나, Command+Backspace가 듣지 않던 문제를 고쳤습니다.</strong></li>
+<li><strong>단어의 첫 글자만 다른 언어로 남거나, 지울 때 글자가 통째로 사라지던 문제를 고쳤습니다.</strong></li>
+<li><strong>앞 단어 자동 교정 기능을 뺐습니다.</strong> 맞게 쓴 단어를 잘못 바꾸는 일이 많았습니다.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/gityeop/hannyeong/releases/download/v0.4.37/Hannyeong-0.4.37-arm64.zip" length="53831388" type="application/octet-stream" sparkle:edSignature="Re9mkiDq1ChXXLK0s1L/59sT6k35PQrDd+BEoy0p8ClOjtBD6p8KLw79gEPfmOwF1OrXh/8JvJfJivd/Glk1Aw=="/>
+        </item>
+        <item>
             <title>0.4.36</title>
             <pubDate>Wed, 23 Dec 2026 12:05:37 +0900</pubDate>
             <link>https://gityeop.github.io/hannyeong/</link>
