@@ -145,6 +145,12 @@ private final class CanvasFixture {
 
     func type(_ keys: String) { for char in keys { key(String(char)) } }
 
+    /// What a click in iPhone Mirroring does: the word is committed, then the app moves the caret.
+    func click(at location: Int) {
+        if session?.isComposing == true { session?.commitPending() }
+        view.setSelectedRange(NSRange(location: location, length: 0))
+    }
+
     func settle() async throws {
         for _ in 0..<300 {
             if let error = errors.first { throw error }
@@ -257,6 +263,14 @@ private struct BackfillQA {
             try require(canvas.view.string == "새 해 home ", "\(app) leaves earlier words: \(canvas.view.string)")
             try require(canvas.committedEdits == 0 && canvas.committedReplacements == 0, "\(app) never edits committed text")
         }
+        let mirrored = CanvasFixture(app: "com.apple.ScreenContinuity", store: store, local: local, defaults: defaults)
+        mirrored.type("dkssud")
+        mirrored.click(at: 0)
+        try require(mirrored.view.string == "안녕" && !mirrored.view.hasMarkedText(), "A click in iPhone Mirroring ends the word")
+        mirrored.type(" ")
+        try await mirrored.settle()
+        try require(mirrored.view.string == " 안녕" && mirrored.view.selectedRange() == NSRange(location: 1, length: 0),
+                    "The caret stays where iPhone Mirroring was clicked: \(mirrored.view.string)")
         if CommandLine.arguments.contains("--canvas-only") { return log }
         for (keys, expected) in [("vpn ", "vpn "), ("SSD ", "SSD "), ("sdkfmf ", "sdk를 "), ("mp3fh ", "mp3로 "), ("dhsmf vpn.", "오늘 vpn."),
                                  ("dd ", "ㅇㅇ "), ("rt ", "ㄳ "), ("ssdd ", "ㄴㄴㅇㅇ "), ("db ", "유 ")] {

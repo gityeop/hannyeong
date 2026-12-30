@@ -36,6 +36,12 @@ final class DirectInputTap {
     private let resetNativeText: (NativeCaretReset) -> Void
     private let advanceNativeText: (Int) -> Void
     private let convertSelection: () -> Bool?
+    private let commitForClick: (CGEvent) -> (() -> Void)?
+    private let releaseHeld: (CGEvent) -> Void
+    /// A click or ⌘ shortcut kept from its app until the word being composed there is committed, and what follows it.
+    private var heldEvents: [CGEvent]?
+    /// The committed text and the click travel to the iPhone separately, so the click or shortcut waits this long.
+    static let clickHold: TimeInterval = 0.06
     private let latencyLogger: Logger
     private var lastRoutingState: String?
     /// How the tap routed the latest key: the reason a passed key was not composed.
@@ -138,6 +144,8 @@ final class DirectInputTap {
          resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
          advanceNativeText: @escaping (Int) -> Void = { _ in },
          convertSelection: @escaping () -> Bool? = { nil },
+         commitForClick: @escaping (CGEvent) -> (() -> Void)? = { _ in nil },
+         releaseHeld: @escaping (CGEvent) -> Void = { $0.post(tap: KeyboardOutput.tapLocation) },
          foreignOpenAIKeyboardTarget: @escaping (pid_t?) -> Void = { _ in },
          initialOpenAIRoute: @escaping (pid_t) throws -> DirectFocus? = { _ in nil },
          invalidateRoute: @escaping () -> Void = {},
@@ -170,6 +178,8 @@ final class DirectInputTap {
         self.resetNativeText = resetNativeText
         self.advanceNativeText = advanceNativeText
         self.convertSelection = convertSelection
+        self.commitForClick = commitForClick
+        self.releaseHeld = releaseHeld
         self.latencyLogger = Logger(subsystem: sourceID, category: "TypingLatency")
     }
 
@@ -750,7 +760,37 @@ final class DirectInputTap {
         if passed != nil, type == .keyDown, event.getIntegerValueField(.eventSourceUserData) != KeyboardOutput.outputMarker {
             paneCaret = nil
         }
-        return passed
+        return passed.flatMap { nativeClient || !holds(type, $0.takeUnretainedValue()) ? $0 : nil }
+    }
+
+    /// iPhone Mirroring never tells the input client about a click, and a word committed after the
+    /// click pulls the caret back to the word's end. A ⌘ shortcut overtakes the word it commits, so
+    /// ⌘⌫ deletes only the marked word. So the word is committed first, outside this
+    /// callback, and the click and everything after it follow in their original order.
+    private func holds(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        guard type != .null, type != .tapDisabledByTimeout, type != .tapDisabledByUserInput,
+              event.getIntegerValueField(.eventSourceUserData) != KeyboardOutput.outputMarker else { return false }
+        if heldEvents == nil {
+            guard enabled, type == .leftMouseDown || (type == .keyDown && event.flags.contains(.maskCommand)),
+                  let commit = commitForClick(event), let copy = event.copy() else { return false }
+            heldEvents = [copy]
+            // IMK IPC must not run while the event tap holds the host's key queue.
+            DispatchQueue.main.async { [self] in
+                commit()
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.clickHold) { [self] in
+                    let events = heldEvents ?? []
+                    heldEvents = nil
+                    for event in events {
+                        event.setIntegerValueField(.eventSourceUserData, value: KeyboardOutput.outputMarker)
+                        releaseHeld(event)
+                    }
+                }
+            }
+            return true
+        }
+        guard let copy = event.copy() else { return false }
+        heldEvents!.append(copy)
+        return true
     }
 
     private func route(_ proxy: CGEventTapProxy?, _ type: CGEventType, _ event: CGEvent,

@@ -230,6 +230,8 @@ final class CompositionSession {
     }
 
     /// Immediate host commits preserve the Hangul composition shown to the user.
+    var isComposing: Bool { !rawText.isEmpty }
+
     func commitPending() {
         if hasPendingRewrite { cancelInlineEdit(); return }
         if !rawText.isEmpty { commitHangul() }

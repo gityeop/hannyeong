@@ -35,6 +35,11 @@ enum MarkedTextHost {
         }
     }
 
+    /// iPhone Mirroring sends a click to the iPhone without telling the Mac's input client.
+    static func missesClicks(_ bundleID: String?) -> Bool {
+        bundleID.map(remoteScreenBundleIDs.contains) ?? false
+    }
+
     /// Canvas editors span many lines and handle ⌥⌫/⌘⌫ themselves; only game chat boxes need them emulated.
     static func isCanvasEditor(_ bundleID: String?) -> Bool {
         bundleID.map(canvasEditorBundleIDs.contains) ?? false

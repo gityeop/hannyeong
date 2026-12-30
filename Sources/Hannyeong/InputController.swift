@@ -63,6 +63,18 @@ final class InputController: IMKInputController, SelectionConverting {
         return SelectedTextConversion.convert(in: client)
     }
 
+    func commitForClick(on process: () -> pid_t?) -> (() -> Void)? {
+        guard isActiveController, MarkedTextHost.missesClicks(previewHostBundleID), session?.isComposing == true,
+              let pid = process(), NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == previewHostBundleID
+        else { return nil }
+        return { [weak self] in
+            guard let self else { return }
+            self.rightCommand.cancel()
+            self.closeFeedback()
+            self.session?.commitPending()
+        }
+    }
+
     override func recognizedEvents(_ sender: Any!) -> Int {
         if directMode { return Int(NSEvent.EventTypeMask.keyDown.rawValue) }
         return Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged, .leftMouseDown]).rawValue)
