@@ -19,3 +19,10 @@ jobs:
       - run: Tests/Lifecycle/test-release-gate.sh
       - run: scripts/prepare-dependencies.sh
       - run: scripts/test-direct-input.sh --native-editing
+      - name: Lost jamo in Codex, in parts side by side
+        run: |
+          pids=()
+          for word in 0 1; do for part in 0 1 2 3; do
+            .build/direct-input-qa/DirectInputQA --codex-jamo-loss "$word" "$part" 4 & pids+=("$!")
+          done; done
+          for pid in "${pids[@]}"; do wait "$pid"; done

@@ -130,7 +130,11 @@ struct DirectFocus {
     /// xterm.js takes its keys in a hidden textarea with this class. Native fields have no class list.
     static func isWebTerminal(_ field: AXUIElement,
                               read: (AXUIElement, String) throws -> CFTypeRef? = readAttribute) throws -> Bool {
-        (try read(field, "AXDOMClassList") as? [String])?.contains("xterm-helper-textarea") == true
+        isWebTerminal(classes: try read(field, "AXDOMClassList"))
+    }
+
+    static func isWebTerminal(classes: Any?) -> Bool {
+        (classes as? [String])?.contains("xterm-helper-textarea") == true
     }
 
     /// Cold key admission only needs the foreground OpenAI composer's writable text area.
@@ -148,7 +152,7 @@ struct DirectFocus {
         var owner: pid_t = 0
         guard AXUIElementGetPid(field, &owner) == .success, owner == pid else { return nil }
         AXUIElementSetMessagingTimeout(field, messagingTimeout)
-        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXEnabledAttribute, kAXWindowAttribute]
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXEnabledAttribute, kAXWindowAttribute, "AXDOMClassList"]
         var values: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(field, names as CFArray, [], &values)
         guard result == .success, let attributes = values as? [AnyObject], attributes.count == names.count else {
@@ -164,7 +168,9 @@ struct DirectFocus {
         }
         guard writable.boolValue else { return nil }
         return DirectFocus(pid: pid, field: field, window: (attributes[3] as! AXUIElement),
-                           commands: .keyBindings, hostBundleID: TypingEngine.openAIKeyboardBundleID,
+                           commands: commands(role: kAXTextAreaRole, writable: true, host: TypingEngine.openAIKeyboardBundleID,
+                                              webTerminal: isWebTerminal(classes: attributes[4])),
+                           hostBundleID: TypingEngine.openAIKeyboardBundleID,
                            usesOpenAIKeyboardRoute: true)
     }
 

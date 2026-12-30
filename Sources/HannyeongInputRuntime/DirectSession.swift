@@ -270,6 +270,24 @@ struct DirectSession {
         revision += 1
     }
 
+    /// Everything the host shows for the words still owned.
+    var ownedText: String { completed.map(\.displayed).joined() + displayed }
+
+    /// A word right Command switched, or one the host no longer shows, cannot take a passed Backspace.
+    var takesPassedBackspace: Bool { !raw.isEmpty && !displayed.isEmpty && !manualCurrent && fixed.isEmpty }
+
+    /// The host deleted its last character while its field was being rechecked, but the key takes back
+    /// one letter. The next decision puts back what the host deleted too much.
+    mutating func recordPassedBackspace() {
+        precondition(takesPassedBackspace)
+        raw.removeLast()
+        displayed.removeLast()
+        learnedCurrent = nil
+        reverseCurrent = nil
+        revision += 1
+        if raw.isEmpty { koreanStart = nil }
+    }
+
     mutating func accept(_ projection: Projection, for request: Snapshot) -> Edit? {
         guard request.separator == nil, snapshot == request else { return nil }
         koreanStart = projection.koreanStart

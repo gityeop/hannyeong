@@ -137,6 +137,11 @@ private final class Harness {
     var emojiPickerQuery: String?
     var deliveredPhysical: [String] = []
     var outputEventCount = 0
+    /// What the focus read at a first letter in the Codex app finds, when it is not the field of `focusChecks`.
+    var readComposer: (() throws -> DirectFocus?)?
+    var composerReads = 0
+    /// The host never handles this one of the events that Hannyeong posts.
+    var lostOutput: Int?
     /// System Settings pane fields take inserted text but not the Shift-Left that selects a word.
     var ignoresSelectionKeys = false
     /// A web terminal passes Shift-Left to its shell as an escape sequence, and zsh types its last letter.
@@ -155,6 +160,7 @@ private final class Harness {
         for event in events { host(event) }
     }
     func deliver(_ event: CGEvent) {
+        if let lostOutput, outputEventCount == lostOutput { return }
         if outputDelay == .none { host(event) } else { delayedOutput.append(event) }
     }
     private func utf16Range(_ range: NSRange) -> Range<String.Index>? {
@@ -276,6 +282,8 @@ private final class Harness {
         if reason == .hostBackspace { nativeHostDeletionResets += 1 }
     }, advanceNativeText: { [self] in nativeOutput?.advance(utf16: $0) },
     initialOpenAIRoute: { [self] pid in
+        composerReads += 1
+        if let readComposer { return try readComposer() }
         var route = try focusChecks.capture(pid)
         route?.usesOpenAIKeyboardRoute = true
         return route
@@ -525,6 +533,16 @@ private final class Harness {
 struct DirectInputQA {
     @MainActor static func main() async {
         do {
+            if CommandLine.arguments.dropFirst().elementsEqual(["--codex-source-switch"]) {
+                try await codexSourceSwitchChecks()
+                return
+            }
+            // Tries about 4,500 interruptions, so it runs on its own, in parts side by side.
+            // Optional: the word (0 or 1), a part and the number of parts, to run parts side by side.
+            if CommandLine.arguments.dropFirst().first == "--codex-jamo-loss" {
+                try await codexJamoLossChecks(CommandLine.arguments.dropFirst(2).compactMap { Int($0) })
+                return
+            }
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
                 try await diagnosticRouteChecks()
                 try await webMenuChecks()
@@ -534,7 +552,9 @@ struct DirectInputQA {
                 try remoteScreenChecks()
                 try await freeformChecks()
                 try await failedInspectionChecks()
+                try await codexSourceSwitchChecks()
                 try await busyFieldChecks()
+                try await passedBackspaceChecks()
                 try await firstWordChecks()
                 try await switchedWordChecks()
                 try await acronymDisplayChecks()
@@ -1402,6 +1422,452 @@ struct DirectInputQA {
         try await expect("codexrk", attached)
         try require(try store.load().entries == corrections, "Entity edits changed saved corrections")
         print("PASS Direct user entity add, rename, removal, and exact corrections")
+    }
+
+    /// A Backspace while the field is read again reaches the host, which deletes a whole syllable. The word
+    /// goes on only in the same field, showing exactly the recorded text. Otherwise nothing is edited.
+    @MainActor static func passedBackspaceChecks() async throws {
+        @MainActor final class Field {
+            let h: Harness
+            let route: DirectFocus
+            let english: Bool
+            init(_ text: String = "", english: Bool = false, host: String? = nil, commands: KeyboardOutput.Commands = .keyBindings,
+                 editor: CachedSelectionTextView? = nil) throws {
+                h = Harness(nativeMode: true, editor: editor)
+                self.english = english
+                h.focusChecks.hostBundleID = host
+                h.input.enableForQA()
+                h.input.configure(live: true, fixedEnglish: false)
+                let found = try h.focusChecks.capture(h.pid)!
+                route = DirectFocus(pid: found.pid, field: found.field, window: found.window, commands: commands, hostBundleID: host)
+                h.input.updateRoute(route, known: true)
+                h.text = text
+            }
+            /// `<` is Backspace, an uppercase letter is typed with Shift.
+            func type(_ keys: String) {
+                for key in keys { if key == "<" { h.key("", code: 51) } else { h.key(String(key), flags: key.isUppercase ? .maskShift : []) } }
+            }
+            func answer() async throws {
+                var idle = 0
+                while idle < 6 {
+                    if h.input.checksPassedDeletionForQA { try await Task.sleep(for: .milliseconds(2)); continue }
+                    guard let request = h.requests.first?.0 else {
+                        idle += 1
+                        h.flushWake()
+                        try await Task.sleep(for: .milliseconds(1))
+                        continue
+                    }
+                    idle = 0
+                    try await h.resolve(english ? request.raw : try HangulComposer.compose(request.raw))
+                    h.flushWake()
+                }
+            }
+            func start(_ keys: String) async throws { type(keys); try await answer(); h.input.beginRouteCheck() }
+            func confirm(_ target: DirectFocus?) async throws { h.input.updateRoute(target, known: true); try await answer() }
+            func close() {
+                h.input.reset()
+                for (_, pending) in h.requests { pending.resume(throwing: CancellationError()) }
+                h.requests.removeAll()
+            }
+        }
+        @MainActor func expect(_ field: Field, _ text: String, _ name: String) throws {
+            try require(field.h.text == text && field.h.errors.isEmpty && field.h.input.enabled,
+                        "\(name): \(field.h.text.debugDescription) instead of \(text.debugDescription) \(field.h.errors)")
+            field.close()
+        }
+
+        // The word goes on: text before, keys before the check, keys during it, keys after it, result.
+        let kept: [(name: String, before: String, typed: String, passed: String, after: String, english: Bool, result: String)] = [
+            ("one Backspace", "", "vkdke", "<", "rgo", false, "파악해"),
+            ("letters follow during the check", "", "vkdke", "<rgo", "", false, "파악해"),
+            ("Backspace several times", "", "vkdke", "<<", "kr", false, "파악"),
+            ("letters and Backspace take turns", "", "vkdke", "<e<r", "go", false, "파악해"),
+            ("the first syllable of a word", "나는 ", "rke", "<", "r", false, "나는 각"),
+            ("the only letter", "나는 ", "r", "<", "sk", false, "나는 나"),
+            ("a space follows", "", "vkdke", "< ", "", false, "파아 "),
+            ("the next word follows", "", "vkdke", "<r sk", "", false, "파악 나"),
+            ("a word follows an earlier one", "", "rk vkdke", "<", "r", false, "가 파악"),
+            ("an English word", "", "worfd", "<<ld", "", true, "world"),
+            ("an English word, letters after", "", "helli", "<", "o", true, "hello")
+        ]
+        for test in kept {
+            for late in [0, 3] {
+                let field = try Field(test.before, english: test.english)
+                field.h.passedWordReadsUntilShown = late
+                try await field.start(test.typed)
+                let edits = field.h.outputEventCount
+                field.type(test.passed)
+                try await field.answer()
+                try require(field.h.outputEventCount == edits, "\(test.name): the field was edited while it was read again")
+                try await field.confirm(field.route)
+                field.type(test.after)
+                try await field.answer()
+                try expect(field, test.result, test.name)
+            }
+        }
+        do { // The Backspace falls into the check of an earlier one, and the field is read again meanwhile.
+            let field = try Field()
+            try await field.start("vkdke")
+            field.type("<")
+            field.h.input.updateRoute(field.route, known: true)
+            field.type("<k")
+            field.h.input.beginRouteCheck()
+            field.type("r")
+            try await field.confirm(field.route)
+            try expect(field, "파악", "a Backspace during the check of an earlier one")
+        }
+
+        // Nothing is edited: the text stays as the host left it.
+        enum Outcome { case sameField, otherField, noField, neverRead }
+        let left: [(name: String, before: String, typed: String, passed: String, outcome: Outcome, result: String)] = [
+            ("no word is composed", "가나 ", "", "<", .sameField, "가나"),
+            ("the word has ended", "", "rk ", "<", .sameField, "가"),
+            ("another field took the focus", "", "vkdke", "<", .otherField, "파"),
+            ("no text field has the focus", "", "vkdke", "<", .noField, "파"),
+            ("the field cannot be read again", "", "vkdke", "<", .neverRead, "파"),
+            ("letters go to another field", "", "vkdke", "<rgo", .otherField, "파rgo"),
+            ("letters go to no text field", "", "vkdke", "<rgo", .noField, "파rgo"),
+            // Held down: past the word's own text the host deletes on, and nothing comes back.
+            ("Backspace is held past the word", "나는 ", "rksk", "<<<<", .sameField, "나"),
+            ("Backspace is held past the word, other field", "나는 ", "rksk", "<<<<", .otherField, "나")
+        ]
+        for test in left {
+            let field = try Field(test.before)
+            try await field.start(test.typed)
+            let edits = field.h.outputEventCount
+            field.type(test.passed)
+            switch test.outcome {
+            case .sameField: try await field.confirm(field.route)
+            case .otherField:
+                field.h.focusChecks.fieldOffset = 77
+                try await field.confirm(try field.h.focusChecks.capture(field.h.pid))
+            case .noField: try await field.confirm(nil)
+            case .neverRead: field.h.input.beginRouteCheck(); try await field.answer()
+            }
+            try require(field.h.outputEventCount == edits, "\(test.name): the host's text was edited")
+            try expect(field, test.result, test.name)
+        }
+        // The field took the focus back, but it does not show the recorded text at its caret.
+        for (name, passed, change, result): (String, String, @MainActor (Harness) -> Void, String) in [
+            ("selected text", "<", { $0.passedWordField = .selected }, "파"),
+            ("unreadable text", "<", { $0.passedWordField = .unreadable }, "파"),
+            ("other text", "<", { $0.text = "바꾼 글" }, "바꾼 글"),
+            ("a longer word", "<", { $0.text = "대파" }, "대파"),
+            ("an empty field", "<", { $0.text = "" }, ""),
+            // As before this check existed, the letters since are a word of their own.
+            ("unreadable text, letters after", "<rk", { $0.passedWordField = .unreadable }, "파가"),
+            ("unreadable text, a word and a letter after", "<rk s", { $0.passedWordField = .unreadable }, "파가 ㄴ")
+        ] {
+            let field = try Field()
+            try await field.start("vkdke")
+            let edits = field.h.outputEventCount
+            field.type(passed)
+            change(field.h)
+            try await field.confirm(field.route)
+            try require(passed.count > 1 || field.h.outputEventCount == edits, "\(name): the field was edited")
+            try expect(field, result, name)
+        }
+
+        // Option- and Command-Backspace leave the word, during the check and while a Backspace waits for it.
+        for (flags, first) in [(CGEventFlags.maskAlternate, ""), (.maskCommand, ""), (.maskAlternate, "<"), (.maskCommand, "<")] {
+            let field = try Field("앞 ", editor: CachedSelectionTextView(frame: NSRect(x: 0, y: 0, width: 800, height: 160)))
+            try await field.start("vkdke")
+            field.type(first)
+            field.h.key("", code: 51, flags: flags)
+            let shown = field.h.text, edits = field.h.outputEventCount
+            try require(shown == (flags == .maskCommand ? "" : "앞 "), "The fixture did not delete a word or line: \(shown)")
+            try await field.confirm(field.route)
+            try require(field.h.outputEventCount == edits, "A deleted word came back")
+            field.type("rk")
+            try await field.answer()
+            try expect(field, shown + "가", "a word or line deleted during the check")
+        }
+
+        // These keep what the host did: their text is not read, or the word was switched by hand.
+        for (host, commands) in [("notion.id", KeyboardOutput.Commands.keyBindings), ("com.openai.codex", .backspaces),
+                                 ("com.tinyspeck.slackmacgap", .backspaces), ("com.apple.Terminal", .controlCharacters)] {
+            let field = try Field(host: host, commands: commands)
+            try await field.start("vkdke")
+            try require(field.h.text == "파앋", "\(host) did not compose: \(field.h.text)")
+            field.type("<")
+            try await field.confirm(field.route)
+            try require(field.h.passedWordChecks == 0, "\(host) was read as an ordinary field")
+            field.type("rk")
+            try await field.answer()
+            try expect(field, "파가", host)
+        }
+
+        // Through the monitor: the reads fail and then find the field, or never do.
+        for failures in [1, 2, 99] {
+            let field = try Field(), h = field.h, pid = h.pid, route = field.route
+            let focus = FocusChecks()
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                h.input.updateRoute(target, known: known)
+            }
+            defer { monitor.stop(); h.routeMonitor = nil }
+            field.type("vkdke")
+            try await field.answer()
+            monitor.startForQA {
+                focus.failsAX = focus.captureCount < failures
+                _ = try focus.capture(pid)
+                return .init(pid: pid, target: route)
+            }
+            h.routeMonitor = monitor
+            let edits = h.outputEventCount
+            field.type("<")
+            for _ in 0..<100 where h.text != "파아" { try await field.answer(); try await Task.sleep(for: .milliseconds(5)) }
+            if failures == 99 { try require(h.outputEventCount == edits, "A field that was never read again was edited") }
+            try expect(field, failures == 99 ? "파" : "파아", "\(failures) failed reads")
+        }
+        print("PASS a Backspace during a route check takes one letter from the same word, and edits no other text")
+    }
+
+    /// Issue 84: 파악해 was sent as 파ㄱ해 and 있는데 as 있는ㅔ. Looks for every interruption that leaves
+    /// exactly that text, with the words typed straight through and with one wrong key taken back.
+    @MainActor static func codexJamoLossChecks(_ part: [Int]) async throws {
+        enum Interruption: String, CaseIterable {
+            case none, recheck, routeUnknown, notTextField, reset, sourceOffOn, englishReading, lostOutput
+        }
+        let words = [(raw: "vkdkrgo", expected: "파악해", reported: "파ㄱ해"), (raw: "dlTsmsep", expected: "있는데", reported: "있는ㅔ")]
+        @MainActor func answer(_ h: Harness, english: Bool = false) async throws {
+            var idle = 0
+            while idle < 3 {
+                guard let request = h.requests.first?.0 else {
+                    idle += 1
+                    h.flushWake()
+                    try await Task.sleep(for: .microseconds(500))
+                    continue
+                }
+                idle = 0
+                try await h.resolve(english ? request.raw : try HangulComposer.compose(request.raw))
+                h.flushWake()
+            }
+        }
+        @MainActor func press(_ key: Character, _ h: Harness) { if key == "<" { h.key("", code: 51) } else { h.key(String(key), flags: key.isUppercase ? .maskShift : []) } }
+        @MainActor func close(_ h: Harness) {
+            h.input.reset()
+            for (_, pending) in h.requests { pending.resume(throwing: CancellationError()) }
+            h.requests.removeAll()
+        }
+        @MainActor func run(_ keys: [Character], _ kind: Interruption, at start: Int, count: Int, answersEachKey: Bool) async throws -> String {
+            let h = Harness(nativeMode: true)
+            try h.focusOpenAI()
+            var route = try h.focusChecks.capture(h.pid)!
+            route.usesOpenAIKeyboardRoute = true
+            if kind == .lostOutput { h.lostOutput = start + 1 }
+            for (index, key) in keys.enumerated() {
+                if index == start {
+                    switch kind {
+                    case .none, .englishReading, .lostOutput: break
+                    case .recheck: h.input.beginRouteCheck()
+                    case .routeUnknown: h.input.updateRoute(nil, known: false)
+                    case .notTextField: h.input.updateRoute(nil, known: true)
+                    case .reset: h.input.reset()
+                    case .sourceOffOn:
+                        try h.input.pause()
+                        h.input.enableForQA()
+                        h.input.updateRoute(route, known: true)
+                    }
+                }
+                press(key, h)
+                if index == start + count - 1, [.recheck, .routeUnknown, .notTextField].contains(kind) { h.input.updateRoute(route, known: true) }
+                if answersEachKey {
+                    try await answer(h, english: kind == .englishReading && (start..<(start + count)).contains(index))
+                }
+            }
+            try await answer(h)
+            let text = h.text
+            close(h)
+            return text
+        }
+        var found: [String] = [], runs = 0, all = 0
+        for (index, word) in words.enumerated() where part.isEmpty || part[0] == index {
+            let letters = Array(word.raw)
+            var typed: [(keys: [Character], corrected: Bool)] = [(letters, false)]
+            for position in 1..<letters.count {
+                for wrong in ["e", "o"] as [Character] where wrong != letters[position] {
+                    typed.append((Array(letters[..<position]) + [wrong, "<"] + Array(letters[position...]), true))
+                }
+            }
+            var counts: [String: Int] = [:]
+            for (keys, corrected) in typed {
+                for kind in Interruption.allCases {
+                    let starts = kind == .none ? 0...0 : kind == .lostOutput ? 0...(corrected ? 15 : 31) : 0...(keys.count - 1)
+                    let spans = [.recheck, .routeUnknown, .notTextField, .englishReading].contains(kind) ? 3 : 1
+                    for start in starts {
+                        for count in 1...spans where start + count <= keys.count {
+                            for each in [true, false] where !(each && corrected && count > 1) && (each || kind != .englishReading) {
+                                all += 1
+                                if part.count == 3, all % part[2] != part[1] { continue }
+                                runs += 1
+                                let text = try await run(keys, kind, at: start, count: count, answersEachKey: each)
+                                if kind == .none { try require(text == word.expected, "Uninterrupted \(String(keys)) gave \(text)") }
+                                guard text == word.reported else { continue }
+                                let key = "\(word.expected) -> \(text): \(kind.rawValue), \(corrected ? "one wrong key taken back" : "typed straight through")"
+                                if counts[key] == nil { found.append("\(key), e.g. keys=\(String(keys)) at key \(start + 1) for \(count), answers=\(each ? "each key" : "at the end")") }
+                                counts[key, default: 0] += 1
+                            }
+                        }
+                    }
+                }
+            }
+            for (key, count) in counts.sorted(by: { $0.key < $1.key }) { print("COUNT \(count) \(key)") }
+        }
+        // The word is no longer recorded when the Backspace comes, so nothing tells what the host deleted.
+        let limits: [Interruption] = [.routeUnknown, .notTextField, .reset, .sourceOffOn]
+        let known = found.filter { line in limits.contains { line.contains(": \($0.rawValue), one wrong key taken back") } }
+        for line in known { print("KNOWN LIMIT, not fixed: \(line)") }
+        let lost = found.filter { !known.contains($0) }
+        try require(lost.isEmpty, "Jamo were lost: \(lost.joined(separator: "; "))")
+        print("PASS \(runs) interruptions of words typed in Codex lose jamo only in the known limits above (\(known.count))")
+
+        if part.count == 3, part[1] != 0 { return }
+
+        // The same through the route monitor: a focus notification arrives just before Backspace, and the
+        // read of the focus takes 40 ms, about the median in one Mac's log.
+        var failures: [String] = []
+        for (keys, expected, _) in [("vkdke<rgo", "파악해", "파ㄱ해"), ("dlTsmseo<p", "있는데", "있는ㅔ")] {
+            for notifies in [false, true] {
+                let h = Harness(nativeMode: true)
+                try h.focusOpenAI()
+                let pid = h.pid
+                var route = try h.focusChecks.capture(pid)!
+                route.usesOpenAIKeyboardRoute = true
+                let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                    h.input.updateRoute(target, known: known)
+                }
+                h.routeMonitor = monitor
+                defer { monitor.stop(); h.routeMonitor = nil }
+                let answerRoute = route
+                monitor.startForQA { Thread.sleep(forTimeInterval: 0.04); return .init(pid: pid, target: answerRoute) }
+                try await Task.sleep(for: .milliseconds(80))
+                for key in keys {
+                    if notifies, key == "<" { monitor.receiveForQA(kAXFocusedUIElementChangedNotification, element: route.field) }
+                    press(key, h)
+                    try await Task.sleep(for: .milliseconds(70))
+                    try await answer(h)
+                }
+                let text = h.text
+                print("MONITOR \(keys) notification=\(notifies): \(text)")
+                if text != expected { failures.append("\(keys) gave \(text) instead of \(expected)") }
+                close(h)
+            }
+        }
+        try require(failures.isEmpty, "A Backspace during a route check deleted a whole syllable: \(failures.joined(separator: "; "))")
+        print("PASS a word typed in Codex keeps its jamo when Backspace falls into a route check")
+    }
+
+    /// Issue 84: type with Apple's Korean layout in the Codex composer, select Hannyeong in the same
+    /// field, wait as long as the reporter's log shows (0.58 s) and go on typing. The answers of
+    /// Codex's accessibility tree are simulated: which of them the reporter's Mac gave is not known.
+    @MainActor static func codexSourceSwitchChecks() async throws {
+        final class Composer: @unchecked Sendable {
+            enum Answer { case field, group, failure }
+            private let lock = NSLock()
+            private var queue: [Answer] = [], readCount = 0
+            var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
+            /// The next answers. After them the composer is found again.
+            func next(_ answers: [Answer]) { lock.lock(); queue = answers; lock.unlock() }
+            func read(_ pid: pid_t) throws -> DirectFocus.Probe {
+                lock.lock()
+                readCount += 1
+                let answer = queue.isEmpty ? Answer.field : queue.removeFirst()
+                lock.unlock()
+                switch answer {
+                case .failure: throw DirectFocus.RouteError(detail: "QA busy Codex")
+                case .group: return .init(pid: pid, target: nil, blocked: .notTextField(role: kAXGroupRole))
+                case .field:
+                    let element = AXUIElementCreateApplication(pid)
+                    var target = DirectFocus(pid: pid, field: element, window: element, commands: .keyBindings)
+                    target.hostBundleID = TypingEngine.openAIKeyboardBundleID
+                    target.usesOpenAIKeyboardRoute = true
+                    return .init(pid: pid, target: target)
+                }
+            }
+        }
+        /// `notifies`: Codex announces a focus change after the first word.
+        let cases: [(name: String, answers: [Composer.Answer], notifies: Bool)] = [
+            ("the composer is found at the switch", [], false),
+            ("one failed read at the switch", [.failure], false),
+            ("reads fail until typing starts", Array(repeating: .failure, count: 4), false),
+            ("one read at the switch finds a group, no notification", [.group], false),
+            ("one read at the switch finds a group, a notification after the first word", [.group], true)
+        ]
+        var readings: [String: String] = [:]
+        for word in ["dkssud", "rksk", "ekfk"] {
+            for count in 1...word.count {
+                let raw = String(word.prefix(count))
+                readings[raw] = try HangulComposer.compose(raw)
+            }
+        }
+        var failures: [String] = []
+        for test in cases {
+            let h = Harness(nativeMode: true)
+            h.focusChecks.hostBundleID = TypingEngine.openAIKeyboardBundleID
+            h.input.enableForQA()
+            h.input.openAIKeyboardPID = h.pid
+            let pid = h.pid, composer = Composer()
+            h.readComposer = { try composer.read(pid).target }
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                h.input.updateRoute(target, known: known)
+            }
+            h.routeMonitor = monitor
+            defer { monitor.stop(); h.routeMonitor = nil }
+            monitor.startForQA { try composer.read(pid) }
+            for _ in 0..<500 where composer.reads < 1 { try await Task.sleep(for: .milliseconds(2)) }
+            try await Task.sleep(for: .milliseconds(10))
+
+            // Apple's layout: Hannyeong is off and takes nothing.
+            try h.input.pause()
+            h.type("gksrmf")
+            try require(h.deliveredPhysical.joined() == "gksrmf" && h.outputEventCount == 0, "Hannyeong took a key while it was off")
+            h.text = "한글 "
+            composer.next(test.answers)
+            // As TypingEngine.start: typing goes on in Korean and the monitor reads the focus again.
+            h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: false)
+            monitor.resume()
+            try await Task.sleep(for: .milliseconds(577))
+            let readsBefore = composer.reads
+            var firstKey = ""
+            for (index, letter) in "dkssud rksk ekfk".enumerated() {
+                h.key(String(letter))
+                if index == 0 { firstKey = "\(h.input.keyState)" }
+                try await Task.sleep(for: .milliseconds(40))
+                if test.notifies, index == 6 { monitor.receiveForQA(kAXFocusedUIElementChangedNotification, element: AXUIElementCreateApplication(pid)) }
+                try await h.answer(readings)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            try await h.answer(readings)
+            let result = "\(test.name): \(h.text.debugDescription) firstKey=\(firstKey) lastKey=\(h.input.keyState) readsWhileTyping=\(composer.reads - readsBefore)"
+            print(h.text == "한글 안녕 가나 다라" ? "OK   \(result)" : "FAIL \(result)")
+            if h.text != "한글 안녕 가나 다라" { failures.append(test.name) }
+            h.input.reset()
+            for (_, pending) in h.requests { pending.resume(throwing: CancellationError()) }
+            h.requests.removeAll()
+        }
+        try require(failures.isEmpty, "Codex stayed in English after the switch: \(failures.joined(separator: "; "))")
+
+        // Outside a text field the keys pass as typed, with one read for each word. No other app is read.
+        for (codex, fails) in [(true, false), (true, true), (false, false)] {
+            let h = Harness(nativeMode: true)
+            h.input.enableForQA()
+            if codex { h.input.openAIKeyboardPID = h.pid }
+            h.input.nonTextPID = h.pid
+            h.readComposer = { if fails { throw DirectFocus.RouteError(detail: "QA busy Codex") }; return nil }
+            h.input.updateRoute(nil, known: true)
+            h.type("jjj kk")
+            h.key("a", flags: .maskCommand)
+            h.key("n")
+            try require(h.text == "jjj kkn" && h.outputEventCount == 0 && h.errors.isEmpty && h.input.enabled,
+                        "Keys outside a text field were changed (codex=\(codex), fails=\(fails)): \(h.text)")
+            let reads = codex ? 3 : 0
+            try require(h.composerReads == reads, "\(h.composerReads) focus reads for three words (codex=\(codex), fails=\(fails))")
+        }
+        // A terminal in the Codex app found this way keeps the output its shell can take.
+        try require(DirectFocus.isWebTerminal(classes: ["xterm-helper-textarea"]) && !DirectFocus.isWebTerminal(classes: nil) &&
+                    !DirectFocus.isWebTerminal(classes: ["ProseMirror"]), "The class list of the Codex composer or terminal was misread")
+        print("PASS Korean goes on in the Codex composer after switching from Apple's layout")
     }
 
     /// A busy app can fail the focus read made when a field takes the focus, and sends no further
