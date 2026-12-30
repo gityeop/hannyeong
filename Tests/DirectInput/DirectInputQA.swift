@@ -525,6 +525,11 @@ private final class Harness {
 struct DirectInputQA {
     @MainActor static func main() async {
         do {
+            // Fails while issue 84 is open, so it is not part of the other runs.
+            if CommandLine.arguments.dropFirst().elementsEqual(["--codex-source-switch"]) {
+                try await codexSourceSwitchChecks()
+                return
+            }
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
                 try await diagnosticRouteChecks()
                 try await webMenuChecks()
@@ -1402,6 +1407,98 @@ struct DirectInputQA {
         try await expect("codexrk", attached)
         try require(try store.load().entries == corrections, "Entity edits changed saved corrections")
         print("PASS Direct user entity add, rename, removal, and exact corrections")
+    }
+
+    /// Issue 84: type with Apple's Korean layout in the Codex composer, select Hannyeong in the same
+    /// field, wait as long as the reporter's log shows (0.58 s) and go on typing. The answers of
+    /// Codex's accessibility tree are simulated: which of them the reporter's Mac gave is not known.
+    @MainActor static func codexSourceSwitchChecks() async throws {
+        final class Composer: @unchecked Sendable {
+            enum Answer { case field, group, failure }
+            private let lock = NSLock()
+            private var queue: [Answer] = [], readCount = 0
+            var reads: Int { lock.lock(); defer { lock.unlock() }; return readCount }
+            /// The next answers. After them the composer is found again.
+            func next(_ answers: [Answer]) { lock.lock(); queue = answers; lock.unlock() }
+            func read(_ pid: pid_t) throws -> DirectFocus.Probe {
+                lock.lock()
+                readCount += 1
+                let answer = queue.isEmpty ? Answer.field : queue.removeFirst()
+                lock.unlock()
+                switch answer {
+                case .failure: throw DirectFocus.RouteError(detail: "QA busy Codex")
+                case .group: return .init(pid: pid, target: nil, blocked: .notTextField(role: kAXGroupRole))
+                case .field:
+                    let element = AXUIElementCreateApplication(pid)
+                    var target = DirectFocus(pid: pid, field: element, window: element, commands: .keyBindings)
+                    target.hostBundleID = TypingEngine.openAIKeyboardBundleID
+                    target.usesOpenAIKeyboardRoute = true
+                    return .init(pid: pid, target: target)
+                }
+            }
+        }
+        /// `notifies`: Codex announces a focus change after the first word.
+        let cases: [(name: String, answers: [Composer.Answer], notifies: Bool)] = [
+            ("the composer is found at the switch", [], false),
+            ("one failed read at the switch", [.failure], false),
+            ("reads fail until typing starts", Array(repeating: .failure, count: 4), false),
+            ("one read at the switch finds a group, no notification", [.group], false),
+            ("one read at the switch finds a group, a notification after the first word", [.group], true)
+        ]
+        var readings: [String: String] = [:]
+        for word in ["dkssud", "rksk", "ekfk"] {
+            for count in 1...word.count {
+                let raw = String(word.prefix(count))
+                readings[raw] = try HangulComposer.compose(raw)
+            }
+        }
+        var failures: [String] = []
+        for test in cases {
+            let h = Harness(nativeMode: true)
+            h.focusChecks.hostBundleID = TypingEngine.openAIKeyboardBundleID
+            h.input.enableForQA()
+            h.input.openAIKeyboardPID = h.pid
+            let pid = h.pid, composer = Composer()
+            let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
+                h.input.updateRoute(target, known: known)
+            }
+            h.routeMonitor = monitor
+            defer { monitor.stop(); h.routeMonitor = nil }
+            monitor.startForQA { try composer.read(pid) }
+            for _ in 0..<500 where composer.reads < 1 { try await Task.sleep(for: .milliseconds(2)) }
+            try await Task.sleep(for: .milliseconds(10))
+
+            // Apple's layout: Hannyeong is off and takes nothing.
+            try h.input.pause()
+            h.type("gksrmf")
+            try require(h.deliveredPhysical.joined() == "gksrmf" && h.outputEventCount == 0, "Hannyeong took a key while it was off")
+            h.text = "한글 "
+            composer.next(test.answers)
+            // As TypingEngine.start: typing goes on in Korean and the monitor reads the focus again.
+            h.input.enableForQA()
+            h.input.configure(live: true, fixedEnglish: false)
+            monitor.resume()
+            try await Task.sleep(for: .milliseconds(577))
+            let readsBefore = composer.reads
+            var firstKey = ""
+            for (index, letter) in "dkssud rksk ekfk".enumerated() {
+                h.key(String(letter))
+                if index == 0 { firstKey = "\(h.input.keyState)" }
+                try await Task.sleep(for: .milliseconds(40))
+                if test.notifies, index == 6 { monitor.receiveForQA(kAXFocusedUIElementChangedNotification, element: AXUIElementCreateApplication(pid)) }
+                try await h.answer(readings)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            try await h.answer(readings)
+            let result = "\(test.name): \(h.text.debugDescription) firstKey=\(firstKey) lastKey=\(h.input.keyState) readsWhileTyping=\(composer.reads - readsBefore)"
+            print(h.text == "한글 안녕 가나 다라" ? "OK   \(result)" : "FAIL \(result)")
+            if h.text != "한글 안녕 가나 다라" { failures.append(test.name) }
+            h.input.reset()
+            for (_, pending) in h.requests { pending.resume(throwing: CancellationError()) }
+            h.requests.removeAll()
+        }
+        try require(failures.isEmpty, "Codex stayed in English after the switch: \(failures.joined(separator: "; "))")
+        print("PASS Korean goes on in the Codex composer after switching from Apple's layout")
     }
 
     /// A busy app can fail the focus read made when a field takes the focus, and sends no further
