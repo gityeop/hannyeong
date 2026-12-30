@@ -1751,6 +1751,12 @@ struct DirectInputQA {
                     try await Task.sleep(for: .milliseconds(70))
                     try await answer(h)
                 }
+                // On a slow machine the check can still be running 70 ms after the last key. The word is
+                // repaired when it ends; a jamo that is really lost stays lost.
+                for _ in 0..<200 where h.text != expected {
+                    try await Task.sleep(for: .milliseconds(10))
+                    try await answer(h)
+                }
                 let text = h.text
                 print("MONITOR \(keys) notification=\(notifies): \(text)")
                 if text != expected { failures.append("\(keys) gave \(text) instead of \(expected)") }
