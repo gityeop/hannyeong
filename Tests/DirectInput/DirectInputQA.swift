@@ -137,6 +137,9 @@ private final class Harness {
     var emojiPickerQuery: String?
     var deliveredPhysical: [String] = []
     var outputEventCount = 0
+    /// What the focus read at a first letter in the Codex app finds, when it is not the field of `focusChecks`.
+    var readComposer: (() throws -> DirectFocus?)?
+    var composerReads = 0
     /// The host never handles this one of the events that Hannyeong posts.
     var lostOutput: Int?
     /// System Settings pane fields take inserted text but not the Shift-Left that selects a word.
@@ -279,6 +282,8 @@ private final class Harness {
         if reason == .hostBackspace { nativeHostDeletionResets += 1 }
     }, advanceNativeText: { [self] in nativeOutput?.advance(utf16: $0) },
     initialOpenAIRoute: { [self] pid in
+        composerReads += 1
+        if let readComposer { return try readComposer() }
         var route = try focusChecks.capture(pid)
         route?.usesOpenAIKeyboardRoute = true
         return route
@@ -528,7 +533,6 @@ private final class Harness {
 struct DirectInputQA {
     @MainActor static func main() async {
         do {
-            // Fails while issue 84 is open, so it is not part of the other runs.
             if CommandLine.arguments.dropFirst().elementsEqual(["--codex-source-switch"]) {
                 try await codexSourceSwitchChecks()
                 return
@@ -548,6 +552,7 @@ struct DirectInputQA {
                 try remoteScreenChecks()
                 try await freeformChecks()
                 try await failedInspectionChecks()
+                try await codexSourceSwitchChecks()
                 try await busyFieldChecks()
                 try await firstWordChecks()
                 try await switchedWordChecks()
@@ -1598,6 +1603,7 @@ struct DirectInputQA {
             h.input.enableForQA()
             h.input.openAIKeyboardPID = h.pid
             let pid = h.pid, composer = Composer()
+            h.readComposer = { try composer.read(pid).target }
             let monitor = InputRouteMonitor(sourceID: "QA", checking: { h.input.beginRouteCheck() }) { target, known, _ in
                 h.input.updateRoute(target, known: known)
             }
@@ -1637,6 +1643,26 @@ struct DirectInputQA {
             h.requests.removeAll()
         }
         try require(failures.isEmpty, "Codex stayed in English after the switch: \(failures.joined(separator: "; "))")
+
+        // Outside a text field the keys pass as typed, with one read for each word. No other app is read.
+        for (codex, fails) in [(true, false), (true, true), (false, false)] {
+            let h = Harness(nativeMode: true)
+            h.input.enableForQA()
+            if codex { h.input.openAIKeyboardPID = h.pid }
+            h.input.nonTextPID = h.pid
+            h.readComposer = { if fails { throw DirectFocus.RouteError(detail: "QA busy Codex") }; return nil }
+            h.input.updateRoute(nil, known: true)
+            h.type("jjj kk")
+            h.key("a", flags: .maskCommand)
+            h.key("n")
+            try require(h.text == "jjj kkn" && h.outputEventCount == 0 && h.errors.isEmpty && h.input.enabled,
+                        "Keys outside a text field were changed (codex=\(codex), fails=\(fails)): \(h.text)")
+            let reads = codex ? 3 : 0
+            try require(h.composerReads == reads, "\(h.composerReads) focus reads for three words (codex=\(codex), fails=\(fails))")
+        }
+        // A terminal in the Codex app found this way keeps the output its shell can take.
+        try require(DirectFocus.isWebTerminal(classes: ["xterm-helper-textarea"]) && !DirectFocus.isWebTerminal(classes: nil) &&
+                    !DirectFocus.isWebTerminal(classes: ["ProseMirror"]), "The class list of the Codex composer or terminal was misread")
         print("PASS Korean goes on in the Codex composer after switching from Apple's layout")
     }
 

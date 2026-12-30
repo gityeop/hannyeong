@@ -57,6 +57,8 @@ final class DirectInputTap {
     private var nativeClientRoute: Bool { nativeClientOwner != nil }
     private var routeKnown = false
     private var routeChecking = false
+    /// The Codex composer was looked for at the first letter of the word being passed.
+    private var composerChecked = false
     private var passthroughWord = false
     private var passthroughPID: Int64?
     private var passedWord: PassedWord?
@@ -310,6 +312,7 @@ final class DirectInputTap {
         focus = nil
         routingEvent = nil
         paneCaret = nil
+        composerChecked = false
         passthroughWord = false
         passthroughPID = nil
         leavePassedWord()
@@ -748,15 +751,19 @@ final class DirectInputTap {
            type == .keyDown || type == .flagsChanged {
             foreignOpenAIKeyboardTarget(target == openAIKeyboardPID ? nil : target)
         }
+        if type == .keyDown, !modifiers.isEmpty { composerChecked = false }
+        // Codex can answer once that its composer is no text field and send no notification when it is
+        // one again, so the first letter of each word asks again even when the answer is known.
         if !nativeClient, type == .keyDown, modifiers.isEmpty, !passthroughWord,
            let openAIKeyboardPID, targetPID == Int64(openAIKeyboardPID),
-           textRoute.map({ $0.pid != openAIKeyboardPID }) ?? (routeChecking || !routeKnown) {
+           textRoute.map({ $0.pid != openAIKeyboardPID }) ?? (routeChecking || !routeKnown || !composerChecked) {
             do {
                 let text = try keyboard.text(event)
                 if KeyboardInput.isWordKey(text) {
                     let start = DispatchTime.now().uptimeNanoseconds
                     let target = try initialOpenAIRoute(openAIKeyboardPID)
                     updateRoute(target, known: true)
+                    composerChecked = target == nil
                     let elapsed = (DispatchTime.now().uptimeNanoseconds - start) / 1_000
                     latencyLogger.notice("OpenAI first letter focus check; target=\(target != nil) elapsedUs=\(elapsed)")
                 }
@@ -852,7 +859,7 @@ final class DirectInputTap {
                         passthroughPID = targetPID
                         rememberPassedLetters(text, event)
                     }
-                    if !letters { passthroughWord = false; passthroughPID = nil; leavePassedWord() }
+                    if !letters { composerChecked = false; passthroughWord = false; passthroughPID = nil; leavePassedWord() }
                 } catch { stop(error) }
             } else if type == .keyDown { leavePassedWord() }
             if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
