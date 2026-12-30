@@ -10,6 +10,9 @@ import os
 @MainActor
 protocol SelectionConverting: AnyObject {
     func convertSelection() -> Bool?
+    /// How to commit the word being composed before a click reaches its app, or nil when the click
+    /// need not wait. The clicked process is looked up only while a word is composed there.
+    func commitForClick(on process: () -> pid_t?) -> (() -> Void)?
 }
 
 @MainActor
@@ -49,7 +52,10 @@ final class NativeInputEngine: NSObject {
                     self?.nativeOutput?.reset(reason)
                 },
                 advanceNativeText: { [weak self] in self?.nativeOutput?.advance(utf16: $0) },
-                convertSelection: { [weak self] in self?.convertSelection() }) { [weak self] in self?.report($0) }
+                convertSelection: { [weak self] in self?.convertSelection() },
+                commitForClick: { [weak self] event in
+                    self?.activeController?.commitForClick { Self.clickedProcess(event) }
+                }) { [weak self] in self?.report($0) }
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(sourceChanged),
                 name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
@@ -120,6 +126,12 @@ final class NativeInputEngine: NSObject {
     }
 
     func reset() { engine?.reset() }
+
+    private static func clickedProcess(_ event: CGEvent) -> pid_t? {
+        let window = CGWindowID(truncatingIfNeeded: event.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent))
+        guard window != 0, let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[CFString: Any]] else { return nil }
+        return list.first?[kCGWindowOwnerPID] as? pid_t
+    }
 
     private func convertSelection() -> Bool? { activeController?.convertSelection() }
     func recheckInputTarget() { engine?.recheckInputTarget() }

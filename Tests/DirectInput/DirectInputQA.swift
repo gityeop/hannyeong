@@ -122,6 +122,8 @@ private final class Harness {
         }
     }
     var submitted: [String] = []
+    var commitForClick: (() -> Void)?
+    var released: [CGEvent] = []
     var errors: [Error] = []
     var wakeCount = 0
     var routeRefreshes = 0
@@ -281,6 +283,7 @@ private final class Harness {
         nativeOutput?.reset(reason)
         if reason == .hostBackspace { nativeHostDeletionResets += 1 }
     }, advanceNativeText: { [self] in nativeOutput?.advance(utf16: $0) },
+    commitForClick: { [self] _ in commitForClick }, releaseHeld: { [self] in released.append($0) },
     initialOpenAIRoute: { [self] pid in
         composerReads += 1
         if let readComposer { return try readComposer() }
@@ -550,6 +553,7 @@ struct DirectInputQA {
                 try await webTerminalChecks()
                 try await settingsPaneChecks()
                 try remoteScreenChecks()
+                try await remoteClickChecks()
                 try await freeformChecks()
                 try await failedInspectionChecks()
                 try await codexSourceSwitchChecks()
@@ -2773,6 +2777,7 @@ struct DirectInputQA {
         try await savePanelFocusChecks()
         try await settingsPaneChecks()
         try remoteScreenChecks()
+        try await remoteClickChecks()
         try await freeformChecks()
         try autocompleteFocusChecks()
         try await slackEmojiSearchChecks()
@@ -3833,6 +3838,39 @@ struct DirectInputQA {
 
     /// iPhone Mirroring shows the iPhone's text field as a video frame: accessibility reports no text
     /// field there, so direct input finds no route and the keys would pass through as ABC.
+    /// iPhone Mirroring: the word is committed, then the click and what followed it arrive in order.
+    @MainActor static func remoteClickChecks() async throws {
+        func mouse(_ type: CGEventType) -> CGEvent {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 7, y: 9), mouseButton: .left)!
+        }
+        let space = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true)!
+        let h = Harness()
+        h.input.enableForQA()
+        h.input.updateRoute(nil, known: true)
+        var releasedAtCommit: Int?
+        h.commitForClick = { releasedAtCommit = h.released.count }
+        for event in [mouse(.leftMouseDown), mouse(.leftMouseUp), space] {
+            try require(h.input.receive(h.proxy, event.type, event) == nil && releasedAtCommit == nil,
+                        "A click reached iPhone Mirroring before its word was committed")
+        }
+        for _ in 0..<1000 where h.released.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        try require(releasedAtCommit == 0 && h.released.map(\.type) == [.leftMouseDown, .leftMouseUp, .keyDown] &&
+                    h.released[0].location == CGPoint(x: 7, y: 9), "The held click lost its order or place")
+        for event in h.released {
+            try require(h.input.receive(h.proxy, event.type, event) != nil, "A released event was held again")
+        }
+        h.released = []
+        h.commitForClick = nil
+        for event in [mouse(.leftMouseDown), mouse(.leftMouseUp), space] {
+            try require(h.input.receive(h.proxy, event.type, event) != nil, "A click elsewhere was held")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        try require(h.released.isEmpty && MarkedTextHost.missesClicks("com.apple.ScreenContinuity") &&
+                    ["com.apple.TextEdit", "com.apple.freeform", "com.apple.iWork.Pages"].allSatisfy { !MarkedTextHost.missesClicks($0) },
+                    "Clicks outside iPhone Mirroring changed")
+        print("PASS a click in iPhone Mirroring follows its committed word; other clicks pass at once")
+    }
+
     @MainActor static func remoteScreenChecks() throws {
         let mirroring = "com.apple.ScreenContinuity"
         let app = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")

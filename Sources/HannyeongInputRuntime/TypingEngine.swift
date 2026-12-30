@@ -41,13 +41,14 @@ public final class TypingEngine {
                               resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
                               advanceNativeText: @escaping (Int) -> Void = { _ in },
                               convertSelection: @escaping () -> Bool? = { nil },
+                              commitForClick: @escaping (CGEvent) -> (() -> Void)? = { _ in nil },
                               failure: @escaping (Error) -> Void) throws -> TypingEngine {
         try TypingEngine(runtime: DirectRuntime(client: client, frequencies: frequencies, correctionsURL: correctionsURL, memory: memory,
                                                 learned: learnedWords),
                          sourceID: "com.yeop.inputmethod.Hannyeong", native: true, changed: { _ in }, failure: failure,
                          replaceNativeSheet: replaceNativeSheet, replaceNativeText: replaceNativeText,
                          resetNativeText: resetNativeText, advanceNativeText: advanceNativeText,
-                         convertSelection: convertSelection)
+                         convertSelection: convertSelection, commitForClick: commitForClick)
     }
 
     private init(runtime: DirectRuntime, sourceID: String, native: Bool,
@@ -56,7 +57,8 @@ public final class TypingEngine {
                  replaceNativeText: ((Int, String) throws -> Void)? = nil,
                  resetNativeText: @escaping (NativeCaretReset) -> Void = { _ in },
                  advanceNativeText: @escaping (Int) -> Void = { _ in },
-                 convertSelection: @escaping () -> Bool? = { nil }) throws {
+                 convertSelection: @escaping () -> Bool? = { nil },
+                 commitForClick: @escaping (CGEvent) -> (() -> Void)? = { _ in nil }) throws {
         self.runtime = runtime
         input = try DirectInputTap(decide: { try await runtime.decide($0) }, changed: changed, failure: failure,
             showFeedback: { [weak self] candidates, bounds in
@@ -81,7 +83,7 @@ public final class TypingEngine {
                 }
             }, sourceID: sourceID, managesInputSource: !native, replaceNativeSheet: replaceNativeSheet,
             replaceNativeText: replaceNativeText, resetNativeText: resetNativeText, advanceNativeText: advanceNativeText,
-            convertSelection: convertSelection,
+            convertSelection: convertSelection, commitForClick: commitForClick,
             foreignOpenAIKeyboardTarget: { [weak self] pid in self?.routeMonitor?.setForeignKeyboardTarget(pid) },
             initialOpenAIRoute: { [weak self] pid in try self?.routeMonitor?.initialOpenAIRoute(for: pid) },
             invalidateRoute: { [weak self] in self?.routeMonitor?.invalidate() },

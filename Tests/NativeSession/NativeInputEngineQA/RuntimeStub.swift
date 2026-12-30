@@ -33,6 +33,7 @@ public struct DirectFailure: Error {
                               resetNativeText: @escaping (NativeCaretReset) -> Void,
                               advanceNativeText: @escaping (Int) -> Void,
                               convertSelection: @escaping () -> Bool? = { nil },
+                              commitForClick: @escaping (CGEvent) -> (() -> Void)? = { _ in nil },
                               failure: @escaping (Error) -> Void) throws -> TypingEngine {
         let engine = TypingEngine(replaceText: replaceNativeText, resetText: resetNativeText,
                                   failure: failure)
