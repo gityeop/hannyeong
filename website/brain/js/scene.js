@@ -2,14 +2,15 @@
 //
 // 실제 값: 뉴런의 밝기와 튀어나온 정도(z), 층 사이의 선(attention), 고리 위 점(토큰이 바뀐 양), 거르는 벽(p),
 //          판정 렌즈의 빛줄기(h, 점수에 보탠 몫), 끝의 두 말의 크기(확률).
-// 연출:    빛이 지나가는 속도, 불티, 번짐, 카메라, 낱말이 정해질 때 거꾸로 도는 물결.
+// 연출:    빛이 지나가는 속도, 불티, 번짐, 카메라, 낱말이 정해질 때 거꾸로 도는 물결, 캐릭터(actors.js).
 import { LAYERS, WIDTH, EDGES } from './encoder.js';
 import { FILTER_ROWS } from './pack.js';
+import { ACTORS, Actors } from './actors.js';
 
 const SLOTS = 6, LANES = 6, TOKENS = 160, SPARKS = 2400;
 const X = { input: -9.8, wall: -7.5, first: -5.5, gap: .94, lens: 5.75, out: 7.35, text: 7.75 };
-const SPEED = (X.out - X.input) / .44, GATE = (X.wall - .5 - X.input) / SPEED, ARRIVE = (X.out - X.input) / SPEED;
-const FOV = .4, DIM = .03;
+const SPEED = (X.out - X.input) / .38, GATE = (X.wall - .5 - X.input) / SPEED, ARRIVE = (X.out - X.input) / SPEED;
+const FOV = .4, DIM = .03, CELL = 96, ATLAS = 2048, SPRITES = 420, AREA = [3.4e6, 2.3e6, 1.6e6, 1e6]; // 단계마다 그리는 픽셀 수의 상한
 const LIME = [.6, 1, .06], WHITE = [.86, .93, 1], MIX = [.72, 1, .45];
 export const STAGES = [
   { id: 'keys', x: X.input, name: '글쇠', line: '친 글쇠가 그대로 들어와요.' },
@@ -22,9 +23,10 @@ export const STAGES = [
 const COMMON = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DArray;
 #define S ${SLOTS}
-uniform mat4 VP; uniform vec4 view; // 가로, 세로, 점 배율, 시간
-uniform float age[S]; uniform int newest; uniform float has[S]; uniform int rows[S]; uniform float seq[S];
-uniform float upright, axis, back, backPower, calm, boost, steady; uniform float amp[S], level[6]; uniform vec3 backColor;
+// 모든 그림이 함께 쓰는 값. 한 장에 한 번만 보냅니다.
+layout(std140) uniform Common { mat4 VP; vec4 view; // 가로, 세로, 점 배율, 시간
+  float age[S]; float has[S]; float seq[S]; float amp[S]; float level[6]; int rows[S];
+  vec3 backColor; float upright; float axis, back, backPower, calm; float boost, steady; int newest; };
 const vec3 LIME=vec3(${LIME}), WHITE=vec3(${WHITE}), MIX=vec3(${MIX});
 vec3 place(float x,float a,float b){ return upright>.5?vec3(-a,x*axis,b):vec3(x*axis,a,b); }
 float at(float x){ return (x-(${X.input.toFixed(2)}))/${SPEED.toFixed(3)}; }
@@ -54,7 +56,7 @@ const SHADERS = {
     float wave=back>-90.?exp(-pow((x-back)*.75,2.))*backPower:0.;
     float R=radius(lane), r=R*.9*sqrt((float(unit)+.5)/256.), t=float(unit)*2.39996323+float(layer)*.13; vec2 m=middle(lane);
     vec3 p=place(x+push*.16*(1.-calm),m.x+cos(t)*r,m.y+sin(t)*r);
-    gl_Position=VP*vec4(p,1.); vec3 base=tone(lane); float idle=lane<2?.06:.03;
+    gl_Position=VP*vec4(p,1.); vec3 base=tone(lane); float idle=(lane<2?.17:.07)*(1.-.5*(1.-calm)*(1.-sin(view.w*.8-float(layer)*.55)));
     float e=(idle+rest+hot*boost+wave*(.12+rest*2.2))*(lane<2?1.:.5); vec3 col=mix(base,vec3(1.),clamp(hot*.22,0.,.55)); col=mix(col,backColor,clamp(wave,0.,1.)*.7);
     c=vec4(col,min(e,2.2)); gl_PointSize=view.z*(lane<2?1.:.55)*(.05+.062*min(sqrt(e),1.4))/gl_Position.w; }`, POINT],
   // 고리 위 토큰: 이 층에서 그 토큰이 얼마나 바뀌었는지
@@ -108,7 +110,7 @@ const SHADERS = {
   void main(){ int lane=gl_InstanceID%6, layer=gl_InstanceID/6; float x=layer<12?${X.first.toFixed(2)}+float(layer)*${X.gap.toFixed(2)}:${X.lens.toFixed(2)}, R=radius(lane)*(layer<12?1.06:.66); vec2 m=middle(lane);
     float a=float(gl_VertexID/2)/64.*6.2831853; side=0.; float w=(float(gl_VertexID%2)-.5)*.012; vec4 P=VP*vec4(place(x,m.x+cos(a)*(R+w),m.y+sin(a)*(R+w)),1.);
     float hot=0.; for(int s=0;s<S;s++) if(has[s]>.5&&lane<rows[s]) hot+=glow(age[s]-at(x),9.)*amp[s]; float wave=back>-90.?exp(-pow((x-back)*.9,2.))*backPower:0.;
-    gl_Position=P; c=vec4(mix(tone(lane),backColor,min(wave,1.)*.6),(lane<2?.1:.045)+min(hot,1.6)*.5+wave*.6); }`, FLAT],
+    gl_Position=P; c=vec4(mix(tone(lane),backColor,min(wave,1.)*.6),(lane<2?.13:.055)+min(hot,1.6)*.5+wave*.6); }`, FLAT],
   plate: [COMMON + `out vec4 c; out float side; // 층마다 얇은 유리판
   void main(){ int lane=gl_InstanceID%6, layer=gl_InstanceID/6; float x=${X.first.toFixed(2)}+float(layer)*${X.gap.toFixed(2)}, R=radius(lane)*1.06; vec2 m=middle(lane);
     float a=float(gl_VertexID/2)/48.*6.2831853, q=float(gl_VertexID%2); side=0.; vec4 P=VP*vec4(place(x,m.x+cos(a)*R*q,m.y+sin(a)*R*q),1.); float hot=0., on=level[lane];
@@ -121,12 +123,17 @@ const SHADERS = {
   dust: [COMMON + `uniform float dustAt; out vec4 c; float h(float n){ return fract(sin(n*91.345)*47453.5); }
   void main(){ float i=float(gl_VertexID); vec3 p=vec3(h(i)-.5,h(i+.3)-.5,h(i+.7)-.5)*vec3(30.,18.,22.); p.x=mod(p.x+dustAt*h(i+.9)+15.,30.)-15.; gl_Position=VP*vec4(p,1.); c=vec4(.7,.8,.75,.05+.1*h(i+.5)); gl_PointSize=view.z*.035/max(gl_Position.w,.5); }`, POINT],
   // 글자와 불빛
-  sprite: [`#version 300 es
-  precision highp float; in vec4 box; in vec4 uv; in vec4 tint; uniform mat4 VP; uniform vec4 view; out vec2 t; out vec4 c; flat out float kind;
-  void main(){ vec2 q=vec2(gl_VertexID%2,gl_VertexID/2); vec4 P=VP*vec4(box.xyz,1.); float s=box.w*view.z; float w=uv.z/uv.w; kind=uv.w<0.?1.:0.; vec2 size=kind>.5?vec2(s):vec2(s*w,s); vec2 off=kind>.5?q-.5:vec2(q.x-uv.x*0.-(tint.a<0.?1.:0.),q.y-.5);
-    P.xy+=off*size*2./view.xy; gl_Position=P; t=kind>.5?q*2.-1.:(uv.xy+vec2(q.x,1.-q.y)*uv.zw)/vec2(2048.,1536.); c=vec4(tint.rgb,abs(tint.a)); }`, `#version 300 es
+  sprite: [COMMON + `in vec4 box; in vec4 uv; in vec4 tint; in float pen; out vec2 t; out vec4 c; flat out float kind;
+  void main(){ vec2 q=vec2(gl_VertexID%2,gl_VertexID/2); vec4 P=VP*vec4(box.xyz,1.); float s=box.w*view.z; kind=uv.w<0.?1.:0.; vec2 off=kind>.5?(q-.5)*s:vec2(pen+q.x*uv.z/${CELL}.,q.y-.5)*s;
+    P.xy+=off*2./view.xy; gl_Position=P; t=kind>.5?q*2.-1.:(uv.xy+vec2(q.x*uv.z,(1.-q.y)*${CELL}.))/${ATLAS}.; c=tint; }`, `#version 300 es
   precision highp float; in vec2 t; in vec4 c; flat in float kind; uniform sampler2D glyphs; out vec4 o;
   void main(){ float a; if(kind>.5){ float r=length(t); if(r>1.)discard; a=pow(1.-r,3.)*1.4+smoothstep(.16,.0,r)*1.5; } else a=texture(glyphs,t).r; o=vec4(c.rgb*a*c.a,1.); }`],
+  // 캐릭터의 글쇠에서 모델로 올라가는 줄
+  cord: [COMMON + `uniform vec3 A, C, D; uniform int mine, owner[S]; out vec4 c; out float side;
+  vec3 on(float q){ return mix(mix(A,C,q),mix(C,D,q),q); }
+  void main(){ float q=float(gl_VertexID/2)/28.; side=float(gl_VertexID%2)*2.-1.; vec4 P=VP*vec4(on(q),1.), a=VP*vec4(on(max(q-.02,0.)),1.), b=VP*vec4(on(min(q+.02,1.)),1.); vec2 dir=normalize((b.xy/b.w-a.xy/a.w)*view.xy+1e-5);
+    float hot=0.; for(int s=0;s<S;s++) if(seq[s]>0.&&(owner[s]==mine||owner[s]==2)) hot+=exp(-pow((age[s]*11.-q)*3.2,2.))*max(amp[s],.15);
+    P.xy+=vec2(-dir.y,dir.x)*side/view.xy*(view.z*.016/P.w+1.2+hot*3.)*P.w; gl_Position=P; c=vec4(mix(tone(1-mine),vec3(1.),min(hot,1.)*.5),.13+.2*steady+hot*1.7); }`, FLAT],
   shock: [COMMON + `uniform vec4 ring; uniform float dim; uniform vec3 tint; uniform float amount; out vec4 c; out float side; // 정해질 때 퍼지는 고리
   void main(){ float a=float(gl_VertexID/2)/96.*6.2831853; side=float(gl_VertexID%2)*2.-1.; float r=ring.w+side*dim; gl_Position=VP*vec4(place(ring.x,ring.y+cos(a)*r,sin(a)*r),1.); c=vec4(tint,amount); }`, FLAT],
 };
@@ -135,7 +142,8 @@ const QUAD = `#version 300 es
 out vec2 t; void main(){ t=vec2(gl_VertexID%2,gl_VertexID/2)*2.; gl_Position=vec4(t*2.-1.,0,1); }`;
 const HEAD = `#version 300 es
 precision highp float; in vec2 t; out vec4 o; uniform sampler2D a; uniform vec2 px; `;
-const DOWN = HEAD + `uniform float cut; void main(){ vec3 s=texture(a,t).rgb*4.; s+=texture(a,t+px*vec2(1,1)).rgb+texture(a,t+px*vec2(-1,1)).rgb+texture(a,t+px*vec2(1,-1)).rgb+texture(a,t+px*vec2(-1,-1)).rgb; s/=8.; float m=max(s.r,max(s.g,s.b)); o=vec4(s*(cut>0.?smoothstep(cut*.35,cut,m):1.),1); }`;
+const DOWN = HEAD + `uniform float cut; vec3 at(vec2 q){ vec4 v=texture(a,q); return v.rgb*(cut>0.?1.-.9*min(v.a,1.):1.); } // 캐릭터(알파)는 거의 번지지 않아 검은색이 뜨지 않습니다.
+void main(){ vec3 s=at(t)*4.+at(t+px)+at(t-px)+at(t+px*vec2(1,-1))+at(t+px*vec2(-1,1)); s/=8.; float m=max(s.r,max(s.g,s.b)); o=vec4(s*(cut>0.?smoothstep(cut*.35,cut,m):1.),1); }`;
 const UP = HEAD + `void main(){ vec3 s=vec3(0); s+=texture(a,t+px*vec2(-1,0)).rgb+texture(a,t+px*vec2(1,0)).rgb+texture(a,t+px*vec2(0,1)).rgb+texture(a,t+px*vec2(0,-1)).rgb; s+=texture(a,t).rgb*2.; o=vec4(s/6.,1); }`;
 const FINAL = HEAD + `uniform sampler2D b; uniform float bloom,shift; void main(){ vec2 d=(t-.5)*shift; vec3 s=vec3(texture(a,t+d).r,texture(a,t).g,texture(a,t-d).b), g=texture(b,t).rgb; vec3 h=s+g*bloom; h=1.-exp(-h*1.25); float v=smoothstep(1.25,.35,length(t-.5)); h=h*mix(.72,1.,v)+vec3(.018,.02,.017)*v; h+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.5)-.5)/255.; o=vec4(h,1); }`;
 
@@ -143,28 +151,36 @@ const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), mixv = (a, b, k)
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
 export class Scene {
-  constructor(canvas, { reduced = false } = {}) {
-    this.canvas = canvas; this.reduced = reduced;
+  // 셰이더와 캐릭터를 준비합니다. 기다리는 동안 화면을 막지 않습니다.
+  static async load(canvas, options) {
+    const s = new Scene(canvas, options), pack = Actors.load(), fast = s.gl.getExtension('KHR_parallel_shader_compile'), list = Object.values(s.programs);
+    if (fast) while (!list.every(({ p }) => s.gl.getProgramParameter(p, fast.COMPLETION_STATUS_KHR))) await new Promise((done) => setTimeout(done, 8));
+    for (const name in s.programs) s.programs[name] = s.link(s.programs[name]);
+    s.build(); s.actors = new Actors(s, await pack); return s;
+  }
+  constructor(canvas, { reduced = false, touch = false } = {}) {
+    this.canvas = canvas; this.reduced = reduced; this.touch = touch;
     const gl = this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('webgl2');
     this.half = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float'); gl.getExtension('OES_texture_float_linear');
-    // 셰이더를 한꺼번에 맡긴 뒤 확인해야 브라우저가 나란히 준비합니다.
-    const sources = { ...SHADERS, lensPoint: [SHADERS.lens[0], POINT], down: [QUAD, DOWN], up: [QUAD, UP], final: [QUAD, FINAL] };
+    const sources = { ...SHADERS, ...ACTORS, lensPoint: [SHADERS.lens[0], POINT], down: [QUAD, DOWN], up: [QUAD, UP], final: [QUAD, FINAL] };
     this.programs = Object.fromEntries(Object.entries(sources).map(([name, [v, f]]) => [name, this.compile(v, f)]));
-    for (const name in this.programs) this.programs[name] = this.link(this.programs[name]);
+  }
+  build() {
+    const gl = this.gl; this.shared = new Float32Array(176); this.sharedInt = new Int32Array(this.shared.buffer); this.block = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, this.block); gl.bufferData(gl.UNIFORM_BUFFER, 704, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.block);
     this.empty = gl.createVertexArray();
     this.Z = this.array(WIDTH, LAYERS * LANES); this.N = this.array(TOKENS, LAYERS * LANES); this.H = this.array(128, 6 + FILTER_ROWS);
     this.edgeCount = LAYERS * LANES * EDGES; this.wireMax = 96;
     this.edges = this.mesh('edge', [['link', 4, 0, true], ['weight', 1, 4, true]], 8, this.edgeCount * SLOTS);
     this.wires = this.mesh('wire', [['p0', 4, 0], ['p1', 4, 16]], 32, this.wireMax * SLOTS);
     this.sparks = this.mesh('spark', [['from', 4, 0], ['to', 4, 16], ['tint', 4, 32]], 48, SPARKS, 0);
-    this.sprites = this.mesh('sprite', [['box', 4, 0], ['uv', 4, 16], ['tint', 4, 32]], 48, 80);
-    this.spriteData = new Float32Array(80 * 12); this.sparkAt = 0;
-    this.glyphs = this.texture(gl.R8, 2048, 1536, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR);
-    this.paper = document.createElement('canvas'); this.paper.width = 1024; this.paper.height = 512; this.ink = this.paper.getContext('2d', { willReadFrequently: true });
+    this.sprites = this.mesh('sprite', [['box', 4, 0], ['uv', 4, 16], ['tint', 4, 32], ['pen', 1, 48]], 52, SPRITES);
+    this.spriteData = new Float32Array(SPRITES * 13); this.sprite = 0; this.sparkAt = 0;
+    this.glyphs = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.glyphs); gl.texStorage2D(gl.TEXTURE_2D, 3, gl.R8, ATLAS, ATLAS); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const paper = document.createElement('canvas'); paper.width = paper.height = CELL; this.ink = paper.getContext('2d', { willReadFrequently: true }); this.letters = new Map(); this.cell = 0;
     this.slots = Array.from({ length: SLOTS }, () => ({ age: 99, seq: 0, data: null, wires: 0, lead: new Float32Array(6), T: new Int32Array(6) }));
-    this.serial = 0; this.time = 0; this.energy = 0; this.newest = 0; this.settled = null; this.quality = 1; this.slow = 0; this.fps = 60;
-    this.words = { k: this.spring(), e: this.spring(), m: this.spring() }; this.back = -99; this.backPower = 0; this.backColor = LIME; this.shocks = []; this.kick = 0; this.yaw = 0; this.pointer = [0, 0]; this.look = [0, 0]; this.level = new Float32Array(6); this.steady = 0; this.rush = -9999;
+    this.serial = 0; this.time = 0; this.energy = 0; this.newest = 0; this.settled = null; this.step = 0; this.late = 0; this.fine = 0; this.raised = false; this.fps = 60; this.idle = 0; this.sparkEnd = 0;
+    this.words = { k: this.spring(), e: this.spring(), m: this.spring() }; this.back = -99; this.backPower = 0; this.backColor = LIME; this.shocks = []; this.kick = 0; this.yaw = 0; this.pointer = [0, 0]; this.look = [0, 0]; this.level = new Float32Array(6); this.owner = new Int32Array(SLOTS); this.steady = 0; this.rush = -9999;
   }
   spring() { return { v: 0, x: 0, goal: 0 }; }
   compile(v, f) {
@@ -174,6 +190,7 @@ export class Scene {
   link({ p, shaders }) {
     const gl = this.gl; if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error([gl.getProgramInfoLog(p), ...shaders.map((s) => gl.getShaderInfoLog(s))].join('\n'));
     const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const name = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[name] = gl.getUniformLocation(p, name); }
+    const at = gl.getUniformBlockIndex(p, 'Common'); if (at !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, at, 0);
     return { p, u };
   }
   texture(format, w, h, layout, type, filter) {
@@ -195,10 +212,10 @@ export class Scene {
   }
 
   /* 사건 */
-  press(id, key, jamo) {
+  press(id, key, jamo, erased) { // erased: 지워서 다시 읽는 글자. 캐릭터는 뛰지 않습니다.
     const n = this.newest = this.serial % SLOTS, s = this.slots[n]; this.serial++;
     Object.assign(s, { id, seq: this.serial, age: 0, data: null, wires: 0, key, jamo, fresh: true, arrived: false, skipped: false, locked: null, held: 0, amp: this.flash() ? 1 : DIM });
-    this.write(n, [key === ' ' ? '' : key, jamo || '']);
+    s.owner = this.owner[n] = erased ? 0 : key === ' ' ? (this.actors.press(key, '', this.energy), 2) : this.actors.press(key, jamo, this.energy); s.from = key === ' ' || erased ? null : this.actors.spot(s.owner, 3); if (s.from && !this.reduced) this.burst(this.actors.spot(s.owner, 2), 8 + 10 * this.energy | 0, 3.2, s.owner ? WHITE : LIME, .45);
     this.energy = Math.min(1, this.energy + .16); this.kick = Math.min(1, this.kick + .22);
     const p = this.place(X.input, 0, 0), many = this.reduced ? 0 : 10 + 26 * this.energy | 0;
     this.burst(p, many, 2.4, jamo ? LIME : WHITE, .5, [this.upright ? 0 : 3, this.upright ? 3 : 0, 0]);
@@ -217,8 +234,7 @@ export class Scene {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.edges.buffer); gl.bufferSubData(gl.ARRAY_BUFFER, n * this.edgeCount * 8, e); s.edges = rows * LAYERS * EDGES;
     const top = Math.max(...r.kept.map((i) => r.probabilities[i])); s.lead.fill(0); r.kept.forEach((i, k) => { s.lead[k] = i === r.index ? 1 : Math.sqrt(r.probabilities[i] / Math.max(top, 1e-6)) * .35; });
     this.wire(n, r);
-    const mixed = r.kept.slice(2).sort((a, b) => r.scores[b] - r.scores[a])[0]; s.mixed = mixed;
-    this.write(n, [s.key === ' ' ? '' : s.key, s.jamo || '', r.list[1], r.list[0], mixed === undefined ? '' : r.list[mixed], ...r.shown.slice(0, 11).map((i) => r.list[i])]);
+    s.mixed = r.kept.slice(2).sort((a, b) => r.scores[b] - r.scores[a])[0];
   }
   wire(n, r) { // 글쇠 하나가 줄기 하나. 한글·영어 후보는 벽을 거치지 않고 바로 들어갑니다.
     const w = [], start = X.first - X.gap, count = Math.min(r.raw.length, 14);
@@ -231,20 +247,21 @@ export class Scene {
     const data = new Float32Array(w.slice(0, this.wireMax * 8)), gl = this.gl; this.slots[n].wires = data.length / 8;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.wires.buffer); gl.bufferSubData(gl.ARRAY_BUFFER, n * this.wireMax * 32, data);
   }
-  write(n, texts) { // 후보 글자를 텍스처에 적습니다. 칸마다 자기 글자 크기 64.
-    const c = this.ink, gl = this.gl, s = this.slots[n]; c.fillStyle = '#000'; c.fillRect(0, 0, 1024, 512); c.fillStyle = '#fff'; c.textBaseline = 'middle'; s.cells = [];
-    texts.slice(0, 16).forEach((text, i) => {
-      const x = (i % 2) * 512, y = (i >> 1) * 64; let size = 46; c.font = `700 ${size}px "Hannyeong KR", "Apple SD Gothic Neo", sans-serif`;
-      const wide = c.measureText(text).width; if (wide > 500) { size *= 500 / wide; c.font = `700 ${size}px "Hannyeong KR", "Apple SD Gothic Neo", sans-serif`; }
-      c.fillText(text, x + 4, y + 33); s.cells.push([(n % 2) * 1024 + x, (n >> 1) * 512 + y, Math.min(512, wide + 8), 64]);
-    });
-    gl.bindTexture(gl.TEXTURE_2D, this.glyphs); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.texSubImage2D(gl.TEXTURE_2D, 0, (n % 2) * 1024, (n >> 1) * 512, gl.RED, gl.UNSIGNED_BYTE, this.paper);
+  letter(ch) { // 글자마다 한 번만 그려 두고 다시 씁니다.
+    const found = this.letters.get(ch); if (found) return found;
+    const c = this.ink, gl = this.gl, per = ATLAS / CELL | 0, n = this.cell++ % (per * per), x = n % per * CELL, y = (n / per | 0) * CELL; for (const [k, v] of this.letters) if (v.n === n) { this.letters.delete(k); break; }
+    c.font = '700 68px "Hannyeong KR", "Apple SD Gothic Neo", sans-serif'; c.textBaseline = 'middle'; c.fillStyle = '#000'; c.fillRect(0, 0, CELL, CELL); c.fillStyle = '#fff'; c.fillText(ch, 12, CELL / 2 + 1);
+    const wide = Math.min(c.measureText(ch).width, CELL - 14), from = c.getImageData(0, 0, CELL, CELL).data; let size = CELL, level = new Uint8Array(size * size); for (let i = 0; i < level.length; i++) level[i] = from[i * 4];
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphs); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    for (let m = 0; m < 3; m++) { gl.texSubImage2D(gl.TEXTURE_2D, m, x >> m, y >> m, size, size, gl.RED, gl.UNSIGNED_BYTE, level); const h = size >> 1, next = new Uint8Array(h * h); for (let j = 0; j < h; j++) for (let i = 0; i < h; i++) { const o = j * 2 * size + i * 2; next[j * h + i] = (level[o] + level[o + 1] + level[o + size] + level[o + size + 1]) >> 2; } level = next; size = h; }
+    const made = { n, x, y, wide }; this.letters.set(ch, made); return made;
   }
-  warm() { // 처음 칠 때 끊기지 않도록 모든 그림을 한 번 안 보이게 그려 둡니다.
-    const kept = [0, 1, 2], n = kept.length, list = ['a', 'b', 'c'];
+  async warm() { // 처음 칠 때 끊기지 않도록 글자와 모든 그림을 한 번 안 보이게 그려 둡니다.
+    let n0 = 0; for (const ch of 'abcdefghijklmnopqrstuvwxyzㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎㄲㄸㅃㅆㅉㅏㅑㅓㅕㅗㅛㅜㅠㅡㅣㅐㅔㅒㅖ') { this.letter(ch); if (++n0 % 8 === 0) await new Promise((done) => setTimeout(done, 0)); }
+    this.frameCamera(); const kept = [0, 1, 2], n = kept.length, list = ['a', 'b', 'c'];
     this.press('warm', 'a', 'ㅁ'); this.data('warm', { raw: 'a', index: 1, kept, shown: [2], list, scores: [0, 1, 0], probabilities: [.1, .8, .1], T: [9, 9, 9], wide: 9, z: new Uint8Array(n * LAYERS * WIDTH), e: new Uint8Array(n * LAYERS * EDGES * 3), n: new Uint8Array(n * LAYERS * 9), h: new Uint8Array(n * 128), p: new Uint8Array(128) });
     this.celebrate('k'); this.slots[0].age = 1; this.frame(.02); this.gl.clearColor(0, 0, 0, 1); this.gl.clear(this.gl.COLOR_BUFFER_BIT);
-    this.clear(); Object.assign(this, { serial: 0, sparkAt: 0, back: -99, shocks: [], kick: 0, energy: 0, lit: [], rush: -9999, steady: 0, fps: 60 }); for (const w of Object.values(this.words)) w.x = w.v = 0;
+    this.clear(); Object.assign(this, { serial: 0, sparkAt: 0, back: -99, shocks: [], kick: 0, energy: 0, lit: [], rush: -9999, steady: 0, fps: 60, sparkEnd: 0, late: 0 }); Object.assign(this.actors, { rest: 0, since: 9 }); for (const a of this.actors.both) Object.assign(a, { key: '', jamo: '', fly: false, jump: -1, y: 0, vy: 0, sq: 1, sv: 0, cap: 0, cv: 0, roll: 0, light: 0, happy: 9 }); this.actors.lead = null; for (const w of Object.values(this.words)) w.x = w.v = 0;
     this.time += 3; // 남은 불티가 보이지 않게
   }
   skip(id) { const s = this.slots.find((q) => q.id === id && q.seq); if (s) s.skipped = true; } // 계산을 건너뛴 글쇠
@@ -252,7 +269,7 @@ export class Scene {
   celebrate(lane) {
     const color = lane === 'e' ? WHITE : lane === 'k' ? LIME : MIX, a = lane === 'k' ? 1.95 : lane === 'e' ? -1.95 : 0, p = this.place(X.out + .3, a, 0);
     const gentle = this.flash() ? 1 : .15;
-    this.back = X.out + 1; this.backPower = (this.reduced ? .35 : 1) * gentle; this.backColor = color;
+    this.onWord?.(lane); this.actors.celebrate(lane, this.energy); this.back = X.out + 1; this.backPower = (this.reduced ? .35 : 1) * gentle; this.backColor = color;
     this.shocks.push({ a, t: 0, color, power: gentle }); if (this.shocks.length > 4) this.shocks.shift();
     if (!this.reduced) { this.burst(p, 260 + 260 * this.energy | 0, 11, color, 1.3); for (let l = 0; l < LAYERS; l += 2) this.burst(this.place(X.first + l * X.gap, a, 0), 26, 4.5, color, 1); this.kick = Math.min(2.2, this.kick + 1.3); this.words[lane].v += 9; }
   }
@@ -265,13 +282,13 @@ export class Scene {
     }
     const first = Math.min(count, SPARKS - this.sparkAt); gl.bindBuffer(gl.ARRAY_BUFFER, this.sparks.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, this.sparkAt * 48, d.subarray(0, first * 12)); if (first < count) gl.bufferSubData(gl.ARRAY_BUFFER, 0, d.subarray(first * 12));
-    this.sparkAt = (this.sparkAt + count) % SPARKS;
+    this.sparkAt = (this.sparkAt + count) % SPARKS; this.sparkEnd = Math.max(this.sparkEnd, this.time + life * 1.2);
   }
 
   /* 화면 크기와 카메라 */
   place(x, a, b) { return this.upright ? [-a, x * this.axis, b] : [x * this.axis, a, b]; }
   resize(w, h, inset) {
-    this.css = [w, h]; this.inset = inset; const dpr = Math.min(devicePixelRatio || 1, 2) * this.quality, W = Math.max(2, Math.round(w * dpr)), H = Math.max(2, Math.round(h * dpr)), gl = this.gl;
+    this.css = [w, h]; this.inset = inset; const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(AREA[Math.min(3, this.step + (this.touch ? 1 : 0))] / (w * h))), W = Math.max(2, Math.round(w * dpr)), H = Math.max(2, Math.round(h * dpr)), gl = this.gl;
     this.upright = (w / (h - inset.top - inset.bottom)) < 1.2; this.axis = this.upright ? .46 : 1; this.fit = null;
     if (this.canvas.width === W && this.canvas.height === H && this.targets) return;
     this.canvas.width = W; this.canvas.height = H; for (const t of this.targets || []) { gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
@@ -297,8 +314,14 @@ export class Scene {
       if (x1 - x0 <= area[1] - area[0] && y1 - y0 <= area[3] - area[2]) { this.shift = [(area[0] + area[1] - x0 - x1) / 2, (area[2] + area[3] - y0 - y1) / 2]; break; }
       distance *= 1.04;
     }
-    this.fit = { yaw, pitch, distance };
+    this.fit = { yaw, pitch, distance }; this.VP = this.matrix(yaw, pitch, distance);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), back = [sy * cp, sp, cy * cp], c = this.center;
+    this.actors.samples = this.step > 1 ? 2 : 4; this.actors.place(this.inset.actors, { right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp], back, eye: back.map((v, i) => c[i] + v * distance), focal: 1 / Math.tan(FOV), shift: this.shift, w, h, distance });
+    const main = this.targets[0]; this.actors.frameBox(this.VP, main.w, main.h, 34 * main.w / w);
   }
+  get quality() { return [1, .8, .6, .4][this.step]; }
+  // 다음 장을 얼마나 빨리 그려야 하는지(초당 장수). 움직일 것이 없으면 아주 천천히, 움직임을 줄였으면 멈춥니다.
+  get pace() { const busy = this.idle < .25; return busy ? 60 : this.reduced ? 0 : this.actors.rest < 14 ? 15 : 10; }
   project(x, a = 0, b = 0) { const M = this.VP, p = this.place(x, a, b), c = [0, 1, 3].map((r) => M[r] * p[0] + M[4 + r] * p[1] + M[8 + r] * p[2] + M[12 + r]); return [(c[0] / c[2] * .5 + .5) * this.css[0], (.5 - c[1] / c[2] * .5) * this.css[1]]; }
   pick(px, py) { // 가리킨 곳에서 가장 가까운 층
     let best = -1, least = Infinity;
@@ -307,15 +330,19 @@ export class Scene {
   }
 
   frame(dt) {
-    const real = dt; dt = Math.min(dt, .05); this.time += dt; if (!this.targets) return;
+    const real = dt, paced = this.idle >= .25; dt = Math.min(dt, paced ? .12 : .05); this.time += dt; if (!this.targets) return;
     if (!this.fit) this.frameCamera();
-    // 느린 기기에서는 해상도를 낮춥니다.
-    this.fps = mixv(this.fps, 1 / Math.max(real, .001), .04); if (real < .25) { if (this.fps < 42 && (this.slow += real) > 1.2 && this.quality > .45) { this.quality *= .8; this.slow = 0; this.fps = 60; this.resize(this.css[0], this.css[1], this.inset); this.frameCamera(); } else if (this.fps > 50) this.slow = 0; }
+    // 느린 기기에서는 해상도와 효과를 단계마다 줄입니다. 한동안 매끄러우면 한 번만 되돌립니다.
+    if (!paced && real < .25) {
+      this.fps = mixv(this.fps, 1 / Math.max(real, .001), .04); const slow = real > .0215; this.late = Math.max(0, this.late + (slow ? real : -real * .3)); this.fine = slow ? 0 : this.fine + real;
+      const to = this.late > .7 && this.step < 3 ? this.step + 1 : this.fine > 12 && this.step && !this.raised ? this.step - 1 : this.step;
+      if (to !== this.step) { if (to < this.step) this.raised = true; this.step = to; this.late = this.fine = 0; this.resize(this.css[0], this.css[1], this.inset); this.frameCamera(); }
+    }
     let current = null;
     for (const s of this.slots) {
       if (!s.seq) continue; const next = s.age + dt;
       if (!s.data && !s.skipped && next > GATE) { s.age = Math.max(s.age, Math.min(next, GATE)); s.held += dt; } else s.age = next;
-      if (s.data && s.age >= ARRIVE && !s.arrived) { s.arrived = true; if (!this.settled || s.seq > this.settled.seq || !this.settled.seq) this.settled = s; if (s.locked !== null) this.celebrate(s.locked); else if (!this.reduced) { const lane = s.data.index === 0 ? 'e' : s.data.index === 1 ? 'k' : 'm'; this.burst(this.place(X.out, lane === 'k' ? 1.95 : lane === 'e' ? -1.95 : 0, 0), 26, 3.2, lane === 'e' ? WHITE : LIME, .6); this.words[lane].v += 3.5; } }
+      if (s.data && s.age >= ARRIVE && !s.arrived) { s.arrived = true; if (!this.settled || s.seq > this.settled.seq || !this.settled.seq) this.settled = s; const lane = s.data.index === 0 ? 'e' : s.data.index === 1 ? 'k' : 'm'; if (s.locked !== null) this.celebrate(s.locked); else this.actors.answer(lane); if (s.locked === null && !this.reduced) { this.burst(this.place(X.out, lane === 'k' ? 1.95 : lane === 'e' ? -1.95 : 0, 0), 26, 3.2, lane === 'e' ? WHITE : LIME, .6); this.words[lane].v += 3.5; } }
       if (s.data && (!current || s.seq > current.seq)) current = s;
     }
     const S = this.settled?.seq ? this.settled : null, W = this.words;
@@ -325,20 +352,20 @@ export class Scene {
     this.energy *= Math.exp(-dt * .75); { const on = performance.now() - this.rush < 700; this.steady += ((on ? 1 : 0) - this.steady) * ease(dt, on ? 3 : 1.4); } this.kick *= Math.exp(-dt * 5);
     if (this.back > -90) { this.back -= dt * 34; if (this.back < X.input - 4) this.back = -99; }
     this.look[0] += (this.pointer[0] - this.look[0]) * ease(dt, 3); this.look[1] += (this.pointer[1] - this.look[1]) * ease(dt, 3);
+    this.actors.update(dt, { energy: this.energy, pointer: this.look, upright: this.upright, reduced: this.reduced });
+    const moving = this.slots.some((s) => s.seq && s.age < ARRIVE + 1.6) || this.energy > .03 || this.back > -90 || this.shocks.length || this.time < this.sparkEnd || this.steady > .02 || Math.abs(this.pointer[0] - this.look[0]) + Math.abs(this.pointer[1] - this.look[1]) > .02 || !this.actors.calm; this.idle = moving ? 0 : this.idle + dt;
     const still = this.reduced ? 0 : 1, f = this.fit, sway = still * (.035 * Math.sin(this.time * .33) + this.look[0] * .1);
     const VP = this.VP = this.matrix(f.yaw + sway + still * this.energy * .05, f.pitch + still * (.02 * Math.sin(this.time * .27) - this.look[1] * .05), f.distance * (1 - still * (.02 * this.energy + .018 * this.kick)));
 
     /* 그리기 */
-    const gl = this.gl, T = this.targets, main = T[0]; gl.bindFramebuffer(gl.FRAMEBUFFER, main.f); gl.viewport(0, 0, main.w, main.h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.disable(gl.DEPTH_TEST);
-    const scale = main.h / Math.tan(FOV) / 2, ages = this.slots.map((s) => s.seq ? s.age : -9), has = this.slots.map((s) => +!!s.data), rows = this.slots.map((s) => s.data?.kept.length || 0), seq = this.slots.map((s) => s.seq), newest = current ? this.slots.indexOf(current) : -1;
-    const use = (name) => {
-      const { p, u } = this.programs[name]; gl.useProgram(p); gl.uniformMatrix4fv(u.VP, false, VP); gl.uniform4f(u.view, main.w, main.h, scale, this.time);
-      gl.uniform1fv(u.age, ages); gl.uniform1fv(u.has, has); gl.uniform1iv(u.rows, rows); gl.uniform1fv(u.seq, seq); gl.uniform1i(u.newest, newest);
-      gl.uniform1f(u.upright, +this.upright); gl.uniform1f(u.axis, this.axis); gl.uniform1f(u.back, this.back); gl.uniform1f(u.backPower, this.backPower); gl.uniform1f(u.calm, 1 - still); gl.uniform1fv(u.level, this.level); gl.uniform1f(u.steady, this.steady); gl.uniform1fv(u.amp, this.slots.map((s) => s.amp ?? 1)); gl.uniform1f(u.boost, 1 + .7 * this.energy * (still ? 1 : 0)); gl.uniform3fv(u.backColor, this.backColor); return u;
-    };
+    const gl = this.gl, T = this.targets, main = T[0]; gl.bindFramebuffer(gl.FRAMEBUFFER, main.f); gl.viewport(0, 0, main.w, main.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.colorMask(true, true, true, false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.disable(gl.DEPTH_TEST);
+    const scale = main.h / Math.tan(FOV) / 2, newest = current ? this.slots.indexOf(current) : -1, C = this.shared, I = this.sharedInt;
+    C.set(VP); C.set([main.w, main.h, scale, this.time], 16); this.slots.forEach((s, i) => { C[20 + i * 4] = s.seq ? s.age : -9; C[44 + i * 4] = +!!s.data; C[68 + i * 4] = s.seq; C[92 + i * 4] = s.amp ?? 1; C[116 + i * 4] = this.level[i]; I[140 + i * 4] = s.data?.kept.length || 0; });
+    C.set(this.backColor, 164); C.set([+this.upright, this.axis, this.back, this.backPower, 1 - still, 1 + .7 * this.energy * still, this.steady], 167); I[174] = newest; gl.bindBuffer(gl.UNIFORM_BUFFER, this.block); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, C);
+    const use = (name) => { const { p, u } = this.programs[name]; gl.useProgram(p); return u; };
     const tex = (u, name, t, kind = gl.TEXTURE_2D_ARRAY) => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(kind, t); gl.uniform1i(u[name], 0); };
     gl.bindVertexArray(this.empty);
-    this.drift = (this.drift || 0) + dt * (.2 + 7 * this.energy ** 2); if (still) { gl.uniform1f(use('dust').dustAt, this.drift); gl.drawArrays(gl.POINTS, 0, 260); }
+    this.drift = (this.drift || 0) + dt * (.2 + 7 * this.energy ** 2); if (still && this.step < 2) { gl.uniform1f(use('dust').dustAt, this.drift); gl.drawArrays(gl.POINTS, 0, 260); }
     use('plate'); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 98, 72);
     use('ring'); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 130, 78);
     let u = use('neuron'); tex(u, 'Z', this.Z.t); gl.drawArrays(gl.POINTS, 0, LAYERS * LANES * WIDTH);
@@ -346,37 +373,46 @@ export class Scene {
     u = use('lens'); tex(u, 'H', this.H.t); gl.uniform1i(u.beams, 1); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 10, 128 * LANES);
     u = use('wall'); tex(u, 'H', this.H.t); gl.uniform1i(u.slot, Math.max(0, newest)); gl.uniform1i(u.shown, current?.data.shown.length || 0); gl.uniform1fv(u.keep, Array.from({ length: FILTER_ROWS }, (_, i) => +!!current?.data.kept.includes(current.data.shown[i]))); gl.drawArrays(gl.POINTS, 0, FILTER_ROWS * 128);
     this.slots.forEach((s, i) => {
-      if (!s.data || (i !== newest && s.age > ARRIVE + .8 && current.age > ARRIVE)) return;
+      if (!s.data || (i !== newest && s.age > ARRIVE + .8 && current.age > ARRIVE) || (this.step > 2 && i !== newest)) return;
       gl.bindVertexArray(this.empty); u = use('token'); tex(u, 'N', this.N.t); gl.uniform1i(u.slot, i); gl.uniform1iv(u.T, s.T); gl.drawArrays(gl.POINTS, 0, LAYERS * LANES * TOKENS);
       gl.bindVertexArray(this.edges.vao); this.edges.aim(i * this.edgeCount); u = use('edge'); gl.uniform1i(u.slot, i); gl.uniform1iv(u.T, s.T); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, s.edges);
       gl.bindVertexArray(this.wires.vao); this.wires.aim(i * this.wireMax); u = use('wire'); gl.uniform1i(u.slot, i); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, s.wires);
     });
-    gl.bindVertexArray(this.sparks.vao); use('spark'); gl.drawArrays(gl.POINTS, 0, SPARKS);
+    gl.bindVertexArray(this.empty); u = use('cord'); gl.uniform1iv(u.owner, this.owner); for (const i of [0, 1]) { const a = this.actors.spot(i, 1.2), d = this.place(X.input, 0, 0), c = this.actors.world(this.actors.both[i].x * (this.upright ? 1 : i ? .2 : 1.9), this.upright ? 3.5 : i ? 11 : 6, -4); gl.uniform1i(u.mine, i); gl.uniform3fv(u.A, a); gl.uniform3fv(u.C, c); gl.uniform3fv(u.D, d); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 58); }
+    this.actors.draw(VP, [LIME, WHITE], (ch) => { if (!ch) return [0, 0, 0, 0]; const g = this.letter(ch); return [g.x, g.y, g.wide, 1]; }, this.upright ? [0, .95, -.3] : [.8, .55, -.25]);
+    if (this.time < this.sparkEnd) { gl.bindVertexArray(this.sparks.vao); use('spark'); gl.drawArrays(gl.POINTS, 0, SPARKS); }
     gl.bindVertexArray(this.empty); this.shocks = this.shocks.filter((k) => (k.t += dt) < .9);
     for (const k of this.shocks) { u = use('shock'); const q = 1 - Math.exp(-k.t * 4.5); gl.uniform3fv(u.tint, k.color); for (let i = 0; i < 3; i++) { gl.uniform4f(u.ring, X.out + .2 + i * .5 * q, k.a, 0, .2 + q * (4.6 - i * 1.1)); gl.uniform1f(u.dim, .035 * (1 - q) + .012); gl.uniform1f(u.amount, (1 - k.t / .9) ** 2 * (.9 - i * .25) * k.power); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 194); } }
-    this.drawSprites(current, S, scale);
+    this.drawSprites(current, S);
 
     /* 번짐 */
+    gl.colorMask(true, true, true, true);
     gl.disable(gl.BLEND); gl.bindVertexArray(this.empty); const pass = (name, from, to, extra) => { const { p, u } = this.programs[name]; gl.useProgram(p); gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, to ? to.w : main.w, to ? to.h : main.h); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from.t); gl.uniform1i(u.a, 0); gl.uniform2f(u.px, 1 / from.w, 1 / from.h); extra?.(u); gl.drawArrays(gl.TRIANGLES, 0, 3); };
     for (let i = 1; i < T.length; i++) pass('down', T[i - 1], T[i], (u) => gl.uniform1f(u.cut, i === 1 ? .5 : 0));
     gl.enable(gl.BLEND); for (let i = T.length - 1; i > 1; i--) pass('up', T[i], T[i - 1]); gl.disable(gl.BLEND);
     pass('final', main, null, (u) => { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T[1].t); gl.uniform1i(u.b, 1); gl.uniform1f(u.bloom, .2 + .12 * this.energy); gl.uniform1f(u.shift, still * .0035 * this.kick); });
   }
-  drawSprites(current, S, scale) {
-    const d = this.spriteData; let n = 0; const add = (p, size, cell, color, alpha, rightAligned) => { if (n >= 80 || alpha < .004) return; d.set([...p, size, ...(cell || [0, 0, 1, -1]), ...color, rightAligned ? -alpha : alpha], n++ * 12); };
-    for (const s of this.slots) if (s.seq && s.age < .5 && s.cells) { // 방금 친 글쇠
-      const k = s.age / .5, p = this.place(X.input + s.age * 3, 0, 0); add(p, 1.6 + 2.6 * (1 - k) ** 3, null, s.jamo ? LIME : WHITE, .8 * (1 - k) ** 2);
-      if (s.jamo) { const g = 1.25 + .7 * (1 - k) ** 4, up = .85 + k * .9; add(this.place(X.input - .5 + s.age * 2, up, 0), g, s.cells[1], LIME, (1 - k) * 1.2); add(this.place(X.input - .5 + s.age * 2, -up, 0), g, s.cells[0], WHITE, (1 - k) * 1.2); }
+  width(text) { let w = 0; for (const ch of text) w += this.letter(ch).wide; return w / CELL; }
+  spot(p, size, color, alpha) { if (this.sprite < SPRITES && alpha >= .004) this.spriteData.set([...p, size, 0, 0, 1, -1, ...color, alpha, 0], this.sprite++ * 13); }
+  say(p, size, text, color, alpha, from = 0) { // from: 글줄 너비의 몇 배만큼 왼쪽에서 시작할지
+    if (!text || alpha < .004) return; let pen = -from * this.width(text);
+    for (const ch of text) { const g = this.letter(ch); if (this.sprite < SPRITES) this.spriteData.set([...p, size, g.x + 8, g.y, g.wide + 8, CELL, ...color, alpha, pen - 4 / CELL], this.sprite++ * 13); pen += g.wide / CELL; }
+  }
+  drawSprites(current, S) {
+    this.sprite = 0;
+    for (const s of this.slots) if (s.seq && s.age < .5) { // 방금 친 글쇠: 캐릭터가 누른 자리에서 모델 입구로 날아갑니다.
+      const k = s.age / .5, soft = s.amp < 1 ? .14 : 1, go = s.from ? 1 - (1 - clamp(s.age / .13)) ** 3 : 1, fly = (p) => s.from ? p.map((v, i) => mixv(s.from[i], v, go)) : p; this.spot(fly(this.place(X.input + s.age * 3, 0, 0)), 1.6 + 2.6 * (1 - k) ** 3, s.jamo ? LIME : WHITE, .8 * soft * (1 - k) ** 2);
+      if (s.jamo) { const g = 1.25 + .7 * (1 - k) ** 4, up = .85 + k * .9; this.say(fly(this.place(X.input + s.age * 2, up, 0)), g, s.jamo, LIME, (1 - k) * (soft < 1 ? .42 : 1.2), .5); this.say(fly(this.place(X.input + s.age * 2, -up, 0)), g, s.key, WHITE, (1 - k) * (soft < 1 ? .42 : 1.2), .5); }
     }
-    if (current && current.cells.length > 5 && !this.upright) { const r = current.data, d = current.age - (X.wall - X.input) / SPEED + .05; if (d > 0) r.shown.slice(0, 11).forEach((i, row) => { const y = ((FILTER_ROWS - 1) / 2 - row) * .3, kept = r.kept.includes(i); add(this.place(X.wall - .12, y, 1.62), Math.min(.36, 1.75 / (current.cells[5 + row][2] / 64)), current.cells[5 + row], kept ? MIX : WHITE, (kept ? .7 : .5 * Math.exp(-d * 5)) * Math.min(1, d * 20), true); }); }
+    if (current && !this.upright) { const r = current.data, d = current.age - (X.wall - X.input) / SPEED + .05; if (d > 0) r.shown.slice(0, 11).forEach((i, row) => { const y = ((FILTER_ROWS - 1) / 2 - row) * .3, kept = r.kept.includes(i), alpha = (kept ? .7 : .5 * Math.exp(-d * 5)) * Math.min(1, d * 20); if (alpha > .01) this.say(this.place(X.wall - .12, y, 1.62), Math.min(.36, 1.75 / this.width(r.list[i])), r.list[i], kept ? MIX : WHITE, alpha, 1); }); }
     if (S?.data) {
-      const W = this.words, wide = (c) => c[2] / c[3], room = this.upright ? 3.2 : 3.15;
-      for (const [w, cell, a, color, on] of [[W.k, S.cells[2], 1.95, LIME, S.data.index === 1], [W.e, S.cells[3], -1.95, WHITE, S.data.index === 0], [W.m, S.cells[4], 0, MIX, S.data.index > 1]]) {
-        if (w.x < .03 || !cell) continue; const size = Math.min(1.9, room / wide(cell)) * w.x, p = this.place(X.out, a, 0); add(p, .4 + 1.1 * w.x * w.x, null, color, on ? .5 : .12);
-        if (this.upright) { const q = this.place(X.out, a, 0); q[0] -= size * wide(cell) / 2; q[1] += .3 + size * .5; add(q, size, cell, color, on ? 1.25 : .2); } else add(this.place(X.text, a, 0), size, cell, color, on ? 1.25 : .2);
+      const W = this.words, r = S.data, room = this.upright ? 3.2 : 3.15;
+      for (const [w, text, a, color, on] of [[W.k, r.list[1], 1.95, LIME, r.index === 1], [W.e, r.list[0], -1.95, WHITE, r.index === 0], [W.m, S.mixed === undefined ? '' : r.list[S.mixed], 0, MIX, r.index > 1]]) {
+        if (w.x < .03 || !text) continue; const size = Math.min(1.9, room / this.width(text)) * w.x, p = this.place(X.out, a, 0); this.spot(p, .4 + 1.1 * w.x * w.x, color, on ? .5 : .12);
+        if (this.upright) { const q = this.place(X.out, a, 0); q[1] += .3 + size * .5; this.say(q, size, text, color, on ? 1.25 : .2, .5); } else this.say(this.place(X.text, a, 0), size, text, color, on ? 1.25 : .2);
       }
     }
-    if (!n) return; const gl = this.gl; gl.bindVertexArray(this.sprites.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.sprites.buffer); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d.subarray(0, n * 12));
-    const { p, u } = this.programs.sprite; gl.useProgram(p); gl.uniformMatrix4fv(u.VP, false, this.VP); gl.uniform4f(u.view, this.targets[0].w, this.targets[0].h, scale, this.time); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.glyphs); gl.uniform1i(u.glyphs, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    if (!this.sprite) return; const gl = this.gl; gl.bindVertexArray(this.sprites.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.sprites.buffer); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.spriteData, 0, this.sprite * 13);
+    const { p, u } = this.programs.sprite; gl.useProgram(p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.glyphs); gl.uniform1i(u.glyphs, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.sprite);
   }
 }
