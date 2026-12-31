@@ -92,7 +92,10 @@ private final class SavePanelView: CoordinatorView {
                 if notices.contains(where: { $0 <= time }) {
                     notices.removeAll { $0 <= time }
                     engine.perform(NSSelectorFromString("sourceChanged"))
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+                    // The engine reads the source on the next turn of the main queue.
+                    var handled = false
+                    DispatchQueue.main.async { handled = true }
+                    while !handled { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
                     monitor.sourceChanged()
                 }
                 if tick % 10 == 0 { monitor.check() }
