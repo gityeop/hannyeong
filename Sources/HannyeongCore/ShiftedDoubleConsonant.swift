@@ -50,9 +50,9 @@ extension LocalDecisionClient {
 
     /// The reading of `raw` by candidate text. The lexicon and the model read the keys of
     /// `ShiftedDoubleConsonant`, and the result names the candidates of the keys as typed.
-    /// `isComplete` tells `AcronymReading` that the word has ended.
+    /// `separator` is what ended the word, or nil. Without `readsAcronyms` the answer is the model's own.
     public func reading(raw: String, before: String, candidates: [Candidate], frequencies: WordFrequencies,
-                        isComplete: Bool) async throws -> (text: String, probabilities: [String: Double]) {
+                        separator: String?, startsInEnglish: Bool = false, readsAcronyms: Bool = true) async throws -> (text: String, probabilities: [String: Double]) {
         let keys = ShiftedDoubleConsonant.keys(for: raw, before: before)
         let read = keys == raw ? candidates : try CandidateBuilder.candidates(for: keys, includeSplits: true)
         guard read.count == candidates.count else {
@@ -65,8 +65,9 @@ extension LocalDecisionClient {
         }
         let decision = try await decide(raw: keys, before: before, candidates: read)
         let predicted = read.firstIndex { $0.text == decision.predicted }!
-        if let acronym = AcronymReading.candidate(raw: raw, predicted: candidates[predicted].text,
-                                                  candidates: candidates, isComplete: isComplete) {
+        if readsAcronyms, let acronym = AcronymReading.candidate(raw: raw, predicted: candidates[predicted].text, candidates: candidates,
+                                                                 before: before, separator: separator,
+                                                                 startsInEnglish: startsInEnglish) {
             return (acronym.text, [acronym.text: Self.acronymConfidence])
         }
         return (candidates[predicted].text, Dictionary(uniqueKeysWithValues:

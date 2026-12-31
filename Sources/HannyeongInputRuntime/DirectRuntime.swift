@@ -96,7 +96,7 @@ actor DirectRuntime {
            frequencies.english[raw.lowercased()] != nil || AcronymReading.length(in: raw, candidates: whole) > part.count {
             // `what` after `wha`, `ssh로` after `ss`: the whole word says more than its last letters.
             let scores = try await client.reading(raw: raw, before: request.before, candidates: whole, frequencies: frequencies,
-                                                  isComplete: request.separator != nil).probabilities
+                                                  separator: request.separator, startsInEnglish: true).probabilities
             let best = whole.filter { ($0.splitIndex ?? 0) >= part.count }
                 .max { scores[$0.text, default: 0] < scores[$1.text, default: 0] }
             guard let best, scores[best.text, default: 0] > scores[raw, default: 0] else { return try projection(nil) }
@@ -122,9 +122,10 @@ actor DirectRuntime {
             return (.init(text: entity.text, probabilities: [entity.text: 1]), true, "name", nil)
         }
         let decision = try await client.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
-                                                isComplete: separator != nil)
+                                                separator: separator)
         // Letters after a switched part are a piece of a word, not the word that was learned.
-        if appliesLearned, let result = try await learnedReading(raw: raw, before: before, candidates: candidates, decision: decision) {
+        if appliesLearned, let result = try await learnedReading(raw: raw, before: before, candidates: candidates, separator: separator,
+                                                                      decision: decision) {
             return (result.reading, false, "model", result.effect)
         }
         return (.init(text: decision.text, probabilities: decision.probabilities), false, "model", nil)
@@ -139,7 +140,7 @@ actor DirectRuntime {
     }
 
     private func learnedReading(raw: String, before: String, candidates: [Candidate],
-                                decision: (text: String, probabilities: [String: Double]))
+                                separator: String?, decision: (text: String, probabilities: [String: Double]))
         async throws -> (reading: DirectReading, effect: LearnedEffect)? {
         guard let learned, var word = learned.word(raw), let korean = Self.koreanReading(raw, candidates) else { return nil }
         if word.modelID != learned.modelID {
@@ -147,12 +148,16 @@ actor DirectRuntime {
                   let measured = try learned.remeasure(raw: raw, gap: gap) else { return nil }
             word = measured
         }
+        // A word switched to Korean by hand beats the acronym rule, so the model's own scores count.
+        let model = word.count > 0 ? decision
+            : try await client.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
+                                       separator: separator, readsAcronyms: false)
         guard let text = word.reading(korean: korean, before: before, predicted: decision.text,
-                                      probabilities: decision.probabilities) else { return nil }
-        let effect = LearnedEffect(changed: text != decision.text, scores: decision.probabilities)
+                                      probabilities: model.probabilities) else { return nil }
+        let effect = LearnedEffect(changed: text != decision.text, scores: model.probabilities)
         let leansHere = (text == raw) == (word.count > 0)
-        guard effect.changed || (leansHere && decision.probabilities[text]! < DirectReading.hold) else {
-            return (.init(text: text, probabilities: decision.probabilities), effect)
+        guard effect.changed || (leansHere && model.probabilities[text]! < DirectReading.hold) else {
+            return (.init(text: text, probabilities: model.probabilities), effect)
         }
         // A word the user already corrected says nothing about the language of the next word.
         return (.init(text: text, probabilities: [text: DirectReading.hold]), effect)
@@ -160,7 +165,8 @@ actor DirectRuntime {
 
     private func gapWithoutContext(raw: String, candidates: [Candidate]) async throws -> Double? {
         guard let korean = Self.koreanReading(raw, candidates) else { return nil }
-        let reading = try await client.reading(raw: raw, before: "", candidates: candidates, frequencies: frequencies, isComplete: true)
+        let reading = try await client.reading(raw: raw, before: "", candidates: candidates, frequencies: frequencies, separator: " ",
+                                               readsAcronyms: false)
         return LearnedWord.gap(raw: raw, korean: korean, probabilities: reading.probabilities)
     }
 

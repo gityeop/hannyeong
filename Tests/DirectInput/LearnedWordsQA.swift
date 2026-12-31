@@ -143,7 +143,7 @@ struct LearnedWordsQA {
         try require(first.confirmedLanguage == nil && (first.basis?.koreanScore ?? 0) > 0.5,
                     "A learned reading set the typing language, or its scores were replaced")
 
-        // The off switch, another model, a saved correction, a switch back, and an acronym the rule answers.
+        // The off switch, another model, a saved correction, and a switch back.
         defaults.set(false, forKey: LearnedWordStore.enabledKey)
         try await expect("sns", "", "눈", learned: nil, "Switched off")
         await runtime.learn(raw: "sus", before: "", text: "sus")
@@ -159,9 +159,23 @@ struct LearnedWordsQA {
         try require(try await read("sns", "", movedRuntime).text == "sns" && abs(moved.entries[0].gap - gap) < 1e-6 && moved.entries[0].modelID == modelID,
                     "The score of another model was not measured again")
         let otherRuntime = DirectRuntime(client: plain.client, frequencies: frequencies, correctionsURL: corrections, memory: CorrectionMemory(), learned: other)
-        await otherRuntime.learn(raw: "ssd", before: "", text: "ㄴㄴㅇ")
         await otherRuntime.learn(raw: "dir", before: "", text: "d야")
-        try require(other.entries.isEmpty, "An acronym rule or a mixed reading was learned")
+        try require(other.entries.isEmpty, "A mixed reading was learned")
+        // What the user switches by hand beats the acronym rule, also for a personality type.
+        for (raw, korean) in [("ssd", "ㄴㄴㅇ"), ("mbti", "ㅡㅠ샤"), ("infp", "ㅑㅜ레"), ("istj", "ㅑㄴ서")] {
+            try require(try await read(raw, "", otherRuntime).text == raw, "\(raw) is not English before it is switched")
+            for _ in 0..<2 { await otherRuntime.learn(raw: raw, before: "", text: korean) }
+            let learned = try await read(raw, "", otherRuntime)
+            try require(learned.text == korean && learned.basis?.learned == true, "\(raw) switched twice is \(learned.text)")
+        }
+        for _ in 0..<2 { await otherRuntime.learn(raw: "entp", before: "", text: "entp") }
+        try require(try await read("entp", "", otherRuntime).text == "entp", "entp switched twice stays Korean")
+        var typeMemory = CorrectionMemory()
+        try typeMemory.record(raw: "infp", before: "", rejected: "infp", preferred: "ㅑㅜ레", scope: .always)
+        let typeCorrections = personal.appendingPathComponent("type-corrections.json")
+        try JSONEncoder().encode(typeMemory).write(to: typeCorrections)
+        let saidSo = DirectRuntime(client: plain.client, frequencies: frequencies, correctionsURL: typeCorrections, memory: CorrectionMemory())
+        try require(try await read("infp", "나는 ", saidSo).text == "ㅑㅜ레", "The acronym rule beat a saved correction")
         var memory = CorrectionMemory()
         try memory.record(raw: "sns", before: "", rejected: "sns", preferred: "눈", scope: .always)
         try JSONEncoder().encode(memory).write(to: corrections)
@@ -179,7 +193,7 @@ struct LearnedWordsQA {
         let log = try String(contentsOf: personal.appendingPathComponent("log/diagnostic.log"), encoding: .utf8)
         try require(log.contains("learned-words state=saved") && log.contains("learned-words state=changed-reading"), "Learning is not logged")
         for text in ["sns", "sus", "눈", "년", "vpn", "photo", "하얗게"] { try require(!log.contains(text), "The diagnostic log has a typed word") }
-        print("PASS learned words QA: two switches flip the word, context wins, a double press and a saved correction are left alone, "
+        print("PASS learned words QA: two switches flip the word, context wins, a double press and a saved correction are left alone, a switched acronym stays switched, "
             + "off switch, another model, nothing typed in the diagnostic log")
     }
 }
