@@ -408,7 +408,7 @@ export class Scene {
     if (S?.data) {
       const W = this.words, r = S.data, room = this.upright ? 3.2 : 3.15;
       for (const [w, text, a, color, on] of [[W.k, r.list[1], 1.95, LIME, r.index === 1], [W.e, r.list[0], -1.95, WHITE, r.index === 0], [W.m, S.mixed === undefined ? '' : r.list[S.mixed], 0, MIX, r.index > 1]]) {
-        if (w.x < .03 || !text) continue; const size = Math.min(1.9, room / this.width(text)) * w.x, p = this.place(X.out, a, 0); this.spot(p, .4 + 1.1 * w.x * w.x, color, on ? .5 : .12);
+        if (w.x < .03 || !text) continue; const fits = room / this.width(text), size = Math.min(Math.min(1.9, fits) * w.x, fits * 1.12), /* 튀어 오를 때도 화면 밖으로 나가지 않게 */ p = this.place(X.out, a, 0); this.spot(p, .4 + 1.1 * w.x * w.x, color, on ? .5 : .12);
         if (this.upright) { const q = this.place(X.out, a, 0); q[1] += .3 + size * .5; this.say(q, size, text, color, on ? 1.25 : .2, .5); } else this.say(this.place(X.text, a, 0), size, text, color, on ? 1.25 : .2);
       }
     }

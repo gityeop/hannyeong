@@ -4,7 +4,7 @@ import { compose, jamoOf, keysFor } from './hangul.js';
 import { Sound } from './sound.js';
 
 const $ = (id) => document.getElementById(id), reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const SAMPLES = ['PR 올렸으니까 merge 전에 review 한 번만 부탁해요', 'pdf를 email로 보냈는데 link가 안 열린대요', 'wifi가 자꾸 끊겨서 hotspot으로 zoom 들어갈게', 'css만 바꿨는데 왜 build가 깨지지', 'api key를 env에 넣고 server만 다시 켜줘'];
+const SAMPLES = ['주말에 netflix 보면서 pizza 시켜 먹을까', '나 지금 cafe인데 latte랑 juice 중에 뭐 마실래', 'happy birthday 저녁에 cake 사 갈게', '여행 때 찍은 video 보낼게 airdrop 켜 봐', 'PR 올렸으니까 merge 전에 review 한 번만 부탁해요'];
 const SIZES = { weights: 19857847, tables: 1311347 };
 const touch = matchMedia('(pointer: coarse)').matches || innerWidth < 700; document.body.classList.toggle('touch', touch);
 
