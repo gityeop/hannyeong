@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <!-- 파일을 고쳐 공개할 때: node tools/version.mjs <새 버전>. 새 파일과 브라우저에 남은 옛 파일이 섞이지 않습니다. -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>한녕이 생각하는 순간</title>
+  <meta name="description" content="글쇠를 칠 때마다 한녕의 모델이 한글과 영어를 고르는 모습을 그대로 보여 줍니다.">
+  <link rel="canonical" href="https://hannyeong.app/brain/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="한녕">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:title" content="한녕이 생각하는 순간">
+  <meta property="og:description" content="글쇠를 칠 때마다 한녕의 모델이 한글과 영어를 고르는 모습을 그대로 보여 줍니다.">
+  <meta property="og:url" content="https://hannyeong.app/brain/">
+  <meta property="og:image" content="https://hannyeong.app/assets/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="라임색 바탕에 검은 ㅎ과 ㄴ 캐릭터, 한녕, 맥 한영 자동 전환 입력기">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="한녕이 생각하는 순간">
+  <meta name="twitter:description" content="글쇠를 칠 때마다 한녕의 모델이 한글과 영어를 고르는 모습을 그대로 보여 줍니다.">
+  <meta name="twitter:image" content="https://hannyeong.app/assets/share.png">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#050605">
+  <link rel="icon" href="../assets/icon.png">
+  <link rel="preload" href="./fonts/NotoSansKR-Bold.woff2?v=20270101" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./style.css?v=20270101">
+  <script type="module" src="./js/main.js?v=20270101"></script>
+</head>
+<body>
+  <canvas id="stage" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="../"><img src="../assets/icon.png" alt="" width="34" height="34">한녕</a>
+    <div class="actions">
+      <button class="round" id="sound" type="button" aria-pressed="false" aria-label="소리 켜기"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="waves" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="mute" d="m16 9.5 5 5m0-5-5 5"/></svg></button>
+      <a class="button" href="../#install">내려받기</a>
+    </div>
+  </header>
+  <p class="tip" id="tip" hidden><b></b><span></span></p>
+  <main>
+    <h1 class="sr-only">한녕이 한글과 영어를 고르는 모습</h1>
+    <div class="line"><p id="text" aria-hidden="true"></p></div>
+    <p class="sr-only" id="said" aria-live="polite"></p>
+    <div class="samples" id="samples" aria-label="예시 문장"></div>
+    <div class="foot"><p class="status" id="status"></p><p class="ms" id="ms"></p></div>
+    <div class="keys" id="keys" aria-label="글쇠"></div>
+  </main>
+  <noscript><p class="status">이 페이지는 JavaScript가 있어야 보여요.</p></noscript>
+</body>
+</html>
