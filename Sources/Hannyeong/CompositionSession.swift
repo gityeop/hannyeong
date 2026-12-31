@@ -800,7 +800,7 @@ final class CompositionSession {
         let local = try localClient ?? LocalModelService.client()
         return {
             try await local.reading(raw: raw, before: before, candidates: candidates, frequencies: frequencies,
-                                    isComplete: separator != nil).text
+                                    separator: separator).text
         }
     }
 

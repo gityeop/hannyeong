@@ -273,7 +273,9 @@ private struct BackfillQA {
                     "The caret stays where iPhone Mirroring was clicked: \(mirrored.view.string)")
         if CommandLine.arguments.contains("--canvas-only") { return log }
         for (keys, expected) in [("vpn ", "vpn "), ("SSD ", "SSD "), ("sdkfmf ", "sdk를 "), ("mp3fh ", "mp3로 "), ("dhsmf vpn.", "오늘 vpn."),
-                                 ("dd ", "ㅇㅇ "), ("rt ", "ㄳ "), ("ssdd ", "ㄴㄴㅇㅇ "), ("db ", "유 ")] {
+                                 ("dd ", "ㅇㅇ "), ("rt ", "ㄳ "), ("ssdd ", "ㄴㄴㅇㅇ "), ("db ", "유 "),
+                                 ("sksms infpdi ", "나는 infp야 "), ("istjrk ", "istj가 "), ("mbtidbgud ", "mbti유형 "), ("sksms enfp ", "나는 enfp "),
+                                 ("infpfkd entp ", "infp랑 entp "), ("sksms entp qjs ", "나는 두세 번 "), ("entjdjqtdl ", "두서없이 ")] {
             let fixture = Fixture(prefix: "", store: store, local: local, defaults: defaults)
             fixture.type(keys)
             try await fixture.settle()

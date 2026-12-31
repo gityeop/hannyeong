@@ -28,6 +28,35 @@ struct AcronymQA {
     static let waiting = ["bbc", "bbq", "cctv", "ddr", "fda", "mmorpg", "mms", "rce", "rtc", "rtsp", "rtt", "rtx", "sse", "ssd", "ssr", "ssrf",
                           "tdd", "ttf", "tts", "wwdc"]
     static let joined = ["ㄴㄴ이거", "ㄴㄴ아니", "ㄴㄴㅇㅇ", "ㄴㄴ그거", "ㄴㄴ다시", "ㅇㅇ그래", "ㅇㅇ가자", "ㅠㅠ배고파", "ㅠㅠ추워", "ㅡㅡ나참", "ㅅㅅ나이스"]
+    /// The personality types whose keys mean nothing in Korean, and the four that are Korean words too.
+    static let types = "mbti intj intp infj infp istj isfj estj esfj istp isfp estp esfp".split(separator: " ").map(String.init)
+    static let koreanTypes = ["entp", "entj", "enfj", "enfp"]
+    static let typeTails = ["야", "인데", "랑", "가", "는", "이", "도", "의", "라서", "들", "끼리", "입니다", "예요", "유형", "여자", "네", "임", "들은", "검사", "여자친구"]
+    /// Endings none of 두세, 두서, 두러 and 두레 takes.
+    static let koreanTypeTails = ["야", "인데", "랑", "라서", "들", "끼리", "한테", "입니다", "이야", "예요"]
+    /// What says that a type comes next, and Korean that uses the same keys.
+    static let typeContexts = ["infp랑 ", "INTJ, ", "istj 말고 ", "내 mbti는 ", "intp / ", "ESTJ이랑 ", "isfp 아니면 "]
+    static let sameKeys: [(before: String, word: String)] = [
+        ("", "두세"), ("나는 ", "두세"), ("사과를 ", "두세"), ("mbti가 ", "두세"), ("infp 친구를 ", "두세"), ("infp ", "두세"), ("하루에 ", "두세번"),
+        ("", "두세명"), ("", "두세가지"), ("", "두세네"), ("그냥 ", "두세요"), ("", "두세달"), ("", "두세해"), ("", "두세배"), ("", "두세만"), ("", "두세시간"),
+        ("", "두세유형"), ("", "두세여자"), ("", "두서"), ("글이 ", "두서"), ("나는 ", "두서"), ("mbti 글인데 ", "두서"), ("", "두서없이"), ("글에 ", "두서가"),
+        ("짐을 ", "두러"), ("infp 친구랑 짐 ", "두러"), ("가방 ", "두러가"), ("우산을 ", "두러왔어"), ("", "두런두런"), ("", "두레"), ("마을 ", "두레"),
+        ("농촌의 ", "두레는"), ("옛날에는 ", "두레가"), ("우물의 ", "두레박"), ("", "두레박"), ("", "두레밥"),
+    ]
+    typealias Case = (before: String, keys: String, expected: String)
+    static func cases(_ befores: [String], _ words: [String], _ tails: [String] = [""]) -> [Case] {
+        var cases: [Case] = []
+        for before in befores { for word in words { for tail in tails {
+            let isMark = tail.allSatisfy(\.isASCII)
+            cases.append((before, word + (isMark ? tail : LayoutConversion.keys(for: tail)), word + tail))
+        } } }
+        return cases
+    }
+    static let typeCases = cases(["", "나는 ", "너 ", "그 사람은 "], types + types.map { $0.uppercased() } + types.map(\.capitalized))
+    static let typeTailCases = cases(["나는 "], types, typeTails)
+    static let typeMarkCases = cases(["나는 "], types + ["entp", "entj"], ["?", ",", "."]) + cases(["나는 "], types + koreanTypes, ["-t", "-a"])
+    static let sharedTypeCases = cases(typeContexts, koreanTypes) + cases(["나는 "], koreanTypes, koreanTypeTails)
+        + cases([""], koreanTypes.map { $0.uppercased() } + koreanTypes.map(\.capitalized)) + cases(["나는 ", "너 "], ["enfj", "enfp"])
     /// Whole syllables stay whatever the model says, which is Korean today.
     static let syllables = ["db", "sms", "cmd", "dns", "vm", "tls", "fps", "gb", "dm", "xml", "rl", "en"]
 
@@ -39,7 +68,7 @@ struct AcronymQA {
             }
         }
         // Switched halfway through the acronym.
-        let inside = [("vp", "n"), ("ss", "h"), ("sd", "k"), ("ht", "ml"), ("cs", "s")].flatMap { part, rest in
+        let inside = [("vp", "n"), ("ss", "h"), ("sd", "k"), ("ht", "ml"), ("cs", "s"), ("in", "fp"), ("mb", "ti"), ("en", "tp")].flatMap { part, rest in
             ["", "을", "로", "입니다"].map { (part, part, rest + LayoutConversion.keys(for: $0), part + rest + $0) }
         }
         let shorthand = ["ㅋㅋ", "ㅎㅎ", "ㅇㅇ"].map { ("dkssud", "안녕", LayoutConversion.keys(for: $0), "안녕" + $0) }
@@ -75,6 +104,16 @@ struct AcronymQA {
                 }
                 groups.append((name, cases.count, failures))
             }
+            /// The word as shown after its last key and as it stays after Space, in one pass.
+            func both(_ name: String, _ cases: [Case]) async throws {
+                var failures: [String] = []
+                for item in cases {
+                    let result = try await type(item.keys, before: item.before, runtime: runtime, sameAsModel: false)
+                    if result.live != item.expected { failures.append("\(item.before)\(item.keys) shows \(result.live)") }
+                    if result.text != item.expected { failures.append("\(item.before)\(item.keys)→\(result.text)") }
+                }
+                groups.append((name, cases.count * 2, failures))
+            }
             let contexts = ["", "오늘은 ", "서버에 접속하려면 "]
             try await group("acronyms", acronyms.flatMap { word in contexts.map { ($0, word, word) } })
             try await shown("acronyms before Space", (acronyms + waiting).flatMap { word in contexts.map { ($0, word, word) } })
@@ -94,6 +133,12 @@ struct AcronymQA {
             try await group("with a digit", ["mp3", "mp4", "md5", "utf8", "css3", "html5"].flatMap { word in
                 contexts.prefix(2).flatMap { [($0, word, word), ($0, word + LayoutConversion.keys(for: "로"), word + "로")] }
             })
+            try await both("personality types", typeCases)
+            try await shown("personality types from their third key", types.flatMap { type in ["", "나는 "].map { ($0, String(type.prefix(3)), String(type.prefix(3))) } })
+            try await both("personality types with Korean after them", typeTailCases)
+            try await group("personality types and a mark", typeMarkCases)
+            try await both("types that are Korean words too", sharedTypeCases)
+            try await group("Korean with the keys of a type", sameKeys.map { ($0.before, LayoutConversion.keys(for: $0.word), $0.word) }, sameAsModel: true)
             try await group("chat shorthand", try chat.map { word in
                 let keys = LayoutConversion.keys(for: word)
                 return ("", keys, try HangulComposer.compose(keys))

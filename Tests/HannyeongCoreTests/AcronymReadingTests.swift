@@ -12,7 +12,7 @@ final class AcronymReadingTests: XCTestCase {
         let korean = try HangulComposer.compose(raw), predicted = predicted ?? korean
         return AcronymReading.candidate(raw: raw, predicted: predicted,
                                         candidates: try CandidateBuilder.candidates(for: raw, includeSplits: true),
-                                        isComplete: isComplete)?.text ?? predicted
+                                        separator: isComplete ? " " : nil)?.text ?? predicted
     }
 
     /// Whole syllables, the start of a Korean word and chat shorthand must stay out of the list.
@@ -53,5 +53,41 @@ final class AcronymReadingTests: XCTestCase {
             XCTAssertEqual(try reading(raw, isComplete: false), expected)
         }
         XCTAssertEqual(try reading("vpnd"), "페ㅜㅇ")
+    }
+
+    private func typed(_ raw: String, _ before: String = "", separator: String? = " ", predicted: String? = nil) throws -> String {
+        let predicted = try predicted ?? HangulComposer.compose(raw)
+        return AcronymReading.candidate(raw: raw, predicted: predicted, candidates: try CandidateBuilder.candidates(for: raw, includeSplits: true),
+                                        before: before, separator: separator)?.text ?? predicted
+    }
+
+    func testPersonalityTypesAreEnglishWithAnyKoreanAfterThem() throws {
+        for (raw, expected) in [("infp", "infp"), ("istj", "istj"), ("Estj", "Estj"), ("mbtidbgud", "mbti유형"), ("esfpemfRlfl", "esfp들끼리")] {
+            XCTAssertEqual(try typed(raw), expected)
+        }
+        XCTAssertEqual(try typed("infpdi", predicted: "infpdi"), "infp야")
+        XCTAssertEqual(try typed("infpdbgud", predicted: "infpdb형"), "infp유형")
+        // English that goes on after a type stays: INFPs, infpgirl.
+        XCTAssertEqual(try typed("INFPs", predicted: "INFPs"), "INFPs")
+        XCTAssertEqual(try typed("infpgirl", predicted: "infpgirl"), "infpgirl")
+        for start in ["mbt", "int", "inf", "ist", "isf", "est", "esf"] {
+            XCTAssertEqual(try typed(start, separator: nil), start)
+            XCTAssertEqual(try typed(start), try HangulComposer.compose(start), "Not a word by itself")
+        }
+        XCTAssertEqual(try typed("ent", separator: nil), "둣")
+    }
+
+    func testTypesThatAreKoreanWordsNeedASign() throws {
+        XCTAssertEqual(AcronymReading.types.count + AcronymReading.koreanTypes.count, 17)
+        XCTAssertTrue(AcronymReading.acronyms.isDisjoint(with: AcronymReading.koreanTypes.keys))
+        for (raw, before, separator, expected) in [
+            ("entp", "", " ", "두세"), ("entp", "", nil, "두세"), ("entp", "", "?", "entp"), ("entp", "infp랑 ", " ", "entp"), ("entp", "infp 친구랑 ", " ", "두세"),
+            ("entp", "infp ", " ", "두세"), ("entp", "infp, ", nil, "entp"), ("entp", "mbti가 ", " ", "두세"), ("entp", "mbti는 ", " ", "entp"), ("entp", "infp랑\n", " ", "두세"),
+            ("entpdi", "", nil, "entp야"), ("entprk", "", nil, "두세가"), ("entprk", "", " ", "entp가"), ("entpdy", "", " ", "두세요"), ("entpeh", "", " ", "두세도"),
+            ("entj", "나는 ", " ", "두서"), ("entjrk", "", " ", "두서가"), ("entjfkd", "", " ", "entj랑"), ("enfj", "짐을 ", "?", "두러"), ("enfj", "나는 ", " ", "enfj"),
+            ("enfp", "마을 ", " ", "두레"), ("enfp", "mbti 뭐야? 우리 형은 ", " ", "enfp"), ("enfprk", "istj랑 ", nil, "enfp가"), ("Enfp", "", nil, "Enfp"), ("enfpqkr", "나는 ", " ", "두레박"),
+        ] as [(String, String, String?, String)] {
+            XCTAssertEqual(try typed(raw, before, separator: separator), expected, "\(before)\(raw)\(separator ?? "")")
+        }
     }
 }
