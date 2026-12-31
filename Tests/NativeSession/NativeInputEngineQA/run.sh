@@ -7,7 +7,9 @@ mkdir -p "$qa_build"
 xcrun swiftc -emit-library -emit-module -module-name HannyeongCore \
     "$qa_root/CoreStub.swift" -o "$qa_build/libHannyeongCore.dylib" \
     -emit-module-path "$qa_build/HannyeongCore.swiftmodule"
-xcrun swiftc -emit-library -emit-module -module-name HannyeongInputRuntime \
+xcrun swiftc -swift-version 5 -enable-testing -emit-library -emit-module -module-name HannyeongInputRuntime \
+    "$source_root/Sources/HannyeongInputRuntime/DirectSecureInputSource.swift" \
+    "$source_root/Sources/HannyeongInputRuntime/HannyeongSourceID.swift" \
     "$source_root/Sources/HannyeongInputRuntime/NativeCaretReset.swift" \
     "$source_root/Sources/HannyeongInputRuntime/DiagnosticLog.swift" "$qa_root/RuntimeStub.swift" -o "$qa_build/libHannyeongInputRuntime.dylib" \
     -emit-module-path "$qa_build/HannyeongInputRuntime.swiftmodule"

@@ -37,8 +37,89 @@ private func require(_ condition: @autoclosure () -> Bool, _ message: String) th
         do {
             try run(owner: "com.yeop.inputmethod.Hannyeong")
             try run(owner: "com.yeop.inputmethod.HannyeongDirectSource")
+            try restoresWithoutWaitingForPolls()
+            try goesOnAfterFailedSelection()
             print("PASS native and Direct shared secure input QA (mock sources; no real source changes, keys or text)") }
         catch { fputs("Direct secure input QA failed: \(error)\n", stderr); exit(1) }
+    }
+
+    /// Issue #92: every brief secure input leaves the English layout selected until the exit settles.
+    /// The 0.2-second settling time must not grow to the next 0.1-second poll.
+    @MainActor static func restoresWithoutWaitingForPolls() throws {
+        let owner = "com.yeop.inputmethod.Hannyeong", abc = "com.apple.keylayout.ABC"
+        let mode = RunLoop.Mode("DirectSecureInputQA")
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(mode.rawValue as CFString))
+        func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+        var source = owner, secure = false, releaseSeen: TimeInterval?, selected: TimeInterval?, resumed: TimeInterval?
+        let m = DirectSecureInputSource(sourceID: owner, entering: {}, restored: { resumed = now() },
+            isSecure: {
+                if !secure, source == abc, releaseSeen == nil { releaseSeen = now() }
+                return secure
+            },
+            currentSource: { source },
+            selectSource: { source = $0; if $0 == owner { selected = now() } },
+            asciiLayout: { abc })
+        m.start(); defer { m.stop() }
+        func wait(_ label: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(mode: mode, before: Date().addingTimeInterval(0.01)) }
+            try require(done(), label)
+        }
+        var toSelection: [TimeInterval] = [], toResume: [TimeInterval] = []
+        for _ in 0..<9 {
+            releaseSeen = nil; selected = nil; resumed = nil
+            secure = true
+            try wait("Brief secure input was not seen") { source == abc }
+            secure = false
+            try wait("Brief secure input did not restore the owner") { resumed != nil }
+            toSelection.append(selected! - releaseSeen!)
+            toResume.append(resumed! - releaseSeen!)
+        }
+        // The median leaves out a run that a busy test machine delayed.
+        let selection = toSelection.sorted()[4], resume = toResume.sorted()[4]
+        let measured = String(format: "owner selected after %.3f s, settled after %.3f s", selection, resume)
+        try require(toSelection.allSatisfy { $0 >= 0.2 } && zip(toResume, toSelection).allSatisfy { $0 - $1 >= 0.2 },
+                    "Secure exit did not settle for 0.2 seconds: \(measured)")
+        try require(selection < 0.25 && resume < 0.48, "Secure exit waited for the next poll: \(measured)")
+        print("PASS brief secure input: \(measured)")
+    }
+
+    /// One source selection that fails, or that the system applies late, must not leave the English
+    /// layout selected or end the switching for later password fields.
+    @MainActor static func goesOnAfterFailedSelection() throws {
+        let owner = "com.yeop.inputmethod.Hannyeong", abc = "com.apple.keylayout.ABC"
+        enum Failure: CaseIterable { case refused, notApplied }
+        for failure in Failure.allCases { for failing in [owner, abc] { for failures in [1, 2, 1_000] {
+            var source = owner, secure = false, time = 0.0, left = failures, resumed = 0, attempts = 0
+            let m = DirectSecureInputSource(sourceID: owner, entering: {}, restored: { resumed += 1 },
+                isSecure: { secure }, currentSource: { source },
+                selectSource: {
+                    if $0 == failing { attempts += 1 }
+                    if $0 == failing, left > 0 {
+                        left -= 1
+                        if failure == .refused { throw NSError(domain: "QA", code: -1) }
+                        return
+                    }
+                    source = $0
+                }, asciiLayout: { abc }, now: { time })
+            func run(_ seconds: Double) { for _ in 0..<Int(seconds * 10) { time += 0.1; m.check() } }
+            let label = "\(failure) \(failing == owner ? "return" : "switch to English"), \(failures) times"
+            secure = true; run(3)
+            if failing == abc, failures < 1_000 { try require(source == abc, "\(label): the password field kept Hannyeong") }
+            secure = false; run(5)
+            if failures < 1_000 {
+                try require(source == owner && resumed == 1, "\(label): typing stayed in English; source=\(source) resumed=\(resumed)")
+            } else {
+                try require(attempts <= 5, "\(label): the selection was repeated \(attempts) times")
+            }
+            // A later password field is still protected.
+            left = 0; source = owner; m.sourceChanged(); run(1)
+            secure = true; run(0.3)
+            try require(source == abc, "\(label): the next password field kept Hannyeong")
+            secure = false; run(1)
+            try require(source == owner, "\(label): the next secure exit did not return")
+        } } }
+        print("PASS a failed or late source selection is tried again a few times and later password fields still switch")
     }
 
     @MainActor static func run(owner: String) throws {
