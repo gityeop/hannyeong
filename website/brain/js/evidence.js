@@ -1,6 +1,6 @@
 // 모델이 글자 말고 함께 보는 숫자 122개: 글자 이어짐 통계, 앞 문맥의 한·영 비율, 홀로 남은 자모 등.
 // 앱의 판정 코드와 같은 순서, 같은 계산입니다.
-import { compose } from './hangul.js';
+import { compose } from './hangul.js?v=20270101';
 
 const utf8 = new TextEncoder();
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });

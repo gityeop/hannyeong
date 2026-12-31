@@ -1,10 +1,10 @@
 // 글쇠를 받아 모델 워커에 넘기고, 돌아온 실제 값을 화면에 올립니다.
-import { Scene, STAGES } from './scene.js';
-import { compose, jamoOf, keysFor } from './hangul.js';
-import { Sound } from './sound.js';
+import { Scene, STAGES } from './scene.js?v=20270101';
+import { compose, jamoOf, keysFor } from './hangul.js?v=20270101';
+import { Sound } from './sound.js?v=20270101';
 
 const $ = (id) => document.getElementById(id), reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const SAMPLES = ['너 mbti 뭐야? 나는 infp 나왔어', 'ktx 예매했어 부산역에 두 시 도착이야', 'ppt 다 만들었으면 pdf로 보내 줘', '이번 영화는 cgv에서 볼까 ott로 볼까', 'PR 올렸어요 CI 통과하면 봐 주세요'];
+const SAMPLES = ['ktx 예매했어 부산역에 두 시 도착이야', 'ppt 다 만들었으면 pdf로 보내 줘', '이번 영화는 cgv에서 볼까 ott로 볼까', 'PR 올렸어요 CI 통과하면 봐 주세요'];
 const SIZES = { weights: 19857847, tables: 1311347 };
 const touch = matchMedia('(pointer: coarse)').matches || innerWidth < 700; document.body.classList.toggle('touch', touch);
 
@@ -99,7 +99,7 @@ function settle(id, word, r) {
 }
 
 /* 워커 */
-const worker = new Worker(new URL('./brain.worker.js', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./brain.worker.js?v=20270101', import.meta.url), { type: 'module' });
 worker.onmessage = ({ data }) => {
   if (data.type === 'progress') { loading = data.value; status(); }
   else if (data.type === 'ready') { ready = true; scene?.actors.greet(); wake(); document.documentElement.dataset.ready = data.seconds.toFixed(2); document.documentElement.dataset.workers = data.count; status(); }
@@ -113,7 +113,7 @@ worker.postMessage({ op: 'start', sizes: SIZES, count: Math.max(1, Math.min(touc
 /* 예시 문장: 눌렀을 때만 재생합니다. 모델을 받는 중이면 미리 계산한 실제 값으로 보여 줍니다. */
 let turn = 0; const saved = new Map(), wait = (ms) => new Promise((done) => setTimeout(done, ms));
 async function recorded(i) {
-  const buffer = await new Response((await fetch(new URL(`../model/sample-${i + 1}.bin.gz`, import.meta.url))).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), size = new Uint32Array(buffer, 0, 1)[0];
+  const buffer = await new Response((await fetch(new URL(`../model/sample-${i + 1}.bin.gz?v=20270101`, import.meta.url))).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), size = new Uint32Array(buffer, 0, 1)[0];
   const steps = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size))); for (const s of steps) for (const k of ['z', 'e', 'n', 'h', 'p']) s[k] = new Uint8Array(buffer, 4 + size + s[k][0], s[k][1]);
   return steps;
 }

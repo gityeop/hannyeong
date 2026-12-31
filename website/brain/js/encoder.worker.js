@@ -1,4 +1,4 @@
-import { Encoder } from './encoder.js';
+import { Encoder } from './encoder.js?v=20270101';
 let encoder;
 onmessage = async ({ data }) => {
   if (data.wasm) { encoder = await Encoder.load(data.wasm, data.weights); postMessage({ ready: true }); return; }

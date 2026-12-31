@@ -78,7 +78,7 @@ class Actor {
 
 export class Actors {
   static async load() {
-    const b = await new Response((await fetch(new URL('../model/actors.bin.gz', import.meta.url))).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), n = new Uint32Array(b, 0, 1)[0];
+    const b = await new Response((await fetch(new URL('../model/actors.bin.gz?v=20270101', import.meta.url))).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), n = new Uint32Array(b, 0, 1)[0];
     return { ...JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), data: b, start: 4 + n };
   }
   constructor(scene, pack) {

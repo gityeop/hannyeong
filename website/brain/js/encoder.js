@@ -1,5 +1,5 @@
 // 후보 하나를 12층에 통과시키고 층마다 실제 값을 남깁니다.
-import { Weights } from './weights.js';
+import { Weights } from './weights.js?v=20270101';
 const KEYS = ['attention_self_query', 'attention_self_key', 'attention_self_value', 'attention_output_dense', 'attention_output_LayerNorm', 'intermediate_dense', 'output_dense', 'output_LayerNorm'];
 export const LAYERS = 12, WIDTH = 256, EDGES = 24;
 

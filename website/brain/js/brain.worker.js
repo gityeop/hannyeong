@@ -1,14 +1,14 @@
 // 모델을 내려받아 준비하고, 글쇠를 차례로 읽습니다. 입력한 글은 이 워커를 떠나 어디로도 가지 않습니다.
-import { Brain } from './brain.js';
-import { pack, buffers } from './pack.js';
+import { Brain } from './brain.js?v=20270101';
+import { pack, buffers } from './pack.js?v=20270101';
 
-const MODEL = new URL('../model/', import.meta.url);
+const MODEL = new URL('../model/', import.meta.url), VERSION = '?v=20270101';
 let brain, scale, workers = [], waiting = new Map(), serial = 0, text = '', queue = [], busy = false;
 
 async function download(name, onBytes, left = 2) {
   let got = 0;
   try {
-    const response = await fetch(new URL(name, MODEL));
+    const response = await fetch(new URL(name + VERSION, MODEL));
     if (!response.ok) throw new Error(`${name} ${response.status}`);
     let stream = response.body.pipeThrough(new TransformStream({ transform(chunk, c) { got += chunk.length; onBytes(chunk.length); c.enqueue(chunk); } }));
     if (name.endsWith('.gz')) stream = stream.pipeThrough(new DecompressionStream('gzip'));
@@ -27,7 +27,7 @@ async function start({ sizes, count }) {
   const [weights, tables, wasm, stats] = await Promise.all([download('weights.bin.gz', step), download('tables.json.gz', step), download(relaxed() ? 'encoder-fma.wasm' : 'encoder.wasm', () => {}), download('scale.bin', () => {})]);
   scale = new Float32Array(stats);
   workers = await Promise.all(Array.from({ length: count }, () => new Promise((done, fail) => {
-    const w = new Worker(new URL('./encoder.worker.js', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./encoder.worker.js?v=20270101', import.meta.url), { type: 'module' });
     w.onerror = (e) => fail(new Error(e.message || 'encoder worker'));
     w.onmessage = ({ data }) => { if (data.ready) return done(w); waiting.get(data.id)(data.out); waiting.delete(data.id); };
     w.postMessage({ wasm, weights });

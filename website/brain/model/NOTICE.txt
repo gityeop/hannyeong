@@ -1,5 +1,44 @@
-KcELECTRA-small-v2022
+이 폴더의 모델과 낱말 표에 쓰인 공개 자료입니다. 글꼴의 이용 조건은 ../fonts/에 있습니다.
+
+== KcELECTRA-small-v2022 (weights.bin.gz, tables.json.gz, sample-*.bin.gz) ==
 
 beomi/KcELECTRA-small-v2022 (revision d4f840c28ae2cc26b7639c7ced8ffa61169f4607), https://huggingface.co/beomi/KcELECTRA-small-v2022
 License as declared on the model card: MIT
 Converted for in-browser inference: the word table is stored in 8 bits and the 12 layers in 10 bits.
+
+MIT License
+
+Copyright (c) 2021 Junbum Lee
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+== wordfreq (the "english" and "korean" word frequencies in tables.json.gz) ==
+
+wordfreq, Copyright 2022 Robyn Speer, https://github.com/rspeer/wordfreq
+The word frequency data is redistributed under the Creative Commons Attribution-ShareAlike 4.0 license
+(https://creativecommons.org/licenses/by-sa/4.0/). The word lists here are excerpts converted to JSON, under the same license.
+
+wordfreq contains data from:
+- Google Books Ngrams (http://books.google.com/ngrams) and Google Books Syntactic Ngrams
+  (http://commondatastorage.googleapis.com/books/syntactic-ngrams/index.html)
+- The Leeds Internet Corpus, University of Leeds Centre for Translation Studies (http://corpus.leeds.ac.uk/list.html)
+- Wikipedia (http://www.wikipedia.org)
+- ParaCrawl (https://paracrawl.eu)
+- OPUS OpenSubtitles 2018 (http://opus.nlpl.eu/OpenSubtitles.php), originating from OpenSubtitles (http://www.opensubtitles.org/)
+- SUBTLEX word lists by Marc Brysbaert et al., freely available at http://crr.ugent.be/programs-data/subtitle-frequencies

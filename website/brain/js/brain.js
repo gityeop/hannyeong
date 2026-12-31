@@ -1,9 +1,9 @@
 // 글쇠 줄 하나를 읽습니다: 후보 → 거르기 → 인코더 → 판정. 앱의 계산 순서 그대로입니다.
-import { candidates } from './hangul.js';
-import { Evidence, lexical } from './evidence.js';
-import { Tokenizer } from './tokenizer.js';
-import { Weights } from './weights.js';
-import * as rules from './rules.js';
+import { candidates } from './hangul.js?v=20270101';
+import { Evidence, lexical } from './evidence.js?v=20270101';
+import { Tokenizer } from './tokenizer.js?v=20270101';
+import { Weights } from './weights.js?v=20270101';
+import * as rules from './rules.js?v=20270101';
 
 const CHAT = { rc: 4, de: 4, re: 6, cc: 3.5, cz: 4, rt: 4 }, OUT = -10000;
 const gelu = (x) => { // 정확한 GELU

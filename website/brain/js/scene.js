@@ -3,9 +3,9 @@
 // 실제 값: 뉴런의 밝기와 튀어나온 정도(z), 층 사이의 선(attention), 고리 위 점(토큰이 바뀐 양), 거르는 벽(p),
 //          판정 렌즈의 빛줄기(h, 점수에 보탠 몫), 끝의 두 말의 크기(확률).
 // 연출:    빛이 지나가는 속도, 불티, 번짐, 카메라, 낱말이 정해질 때 거꾸로 도는 물결, 캐릭터(actors.js).
-import { LAYERS, WIDTH, EDGES } from './encoder.js';
-import { FILTER_ROWS } from './pack.js';
-import { ACTORS, Actors } from './actors.js';
+import { LAYERS, WIDTH, EDGES } from './encoder.js?v=20270101';
+import { FILTER_ROWS } from './pack.js?v=20270101';
+import { ACTORS, Actors } from './actors.js?v=20270101';
 
 const SLOTS = 6, LANES = 6, TOKENS = 160, SPARKS = 2400;
 const X = { input: -9.8, wall: -7.5, first: -5.5, gap: .94, lens: 5.75, out: 7.35, text: 7.75 };

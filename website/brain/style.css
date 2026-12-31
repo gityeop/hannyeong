@@ -1,6 +1,6 @@
 /* 검은 방 하나. 색은 홈페이지의 라임과 흰색뿐입니다. */
-@font-face { font-family: 'Hannyeong KR'; src: url('./fonts/NotoSansKR-Bold.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
-@font-face { font-family: 'Hannyeong Mono'; src: url('./fonts/JetBrainsMono-Bold.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: 'Hannyeong KR'; src: url('./fonts/NotoSansKR-Bold.woff2?v=20270101') format('woff2'); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: 'Hannyeong Mono'; src: url('./fonts/JetBrainsMono-Bold.woff2?v=20270101') format('woff2'); font-weight: 400 900; font-display: swap; }
 :root { color-scheme: dark; --ink: #f6f6f2; --muted: #9a9b94; --lime: #c6ff3d; --side: 32px; --font: 'Hannyeong KR', 'Apple SD Gothic Neo', -apple-system, system-ui, sans-serif; --mono: 'Hannyeong Mono', ui-monospace, Menlo, monospace; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

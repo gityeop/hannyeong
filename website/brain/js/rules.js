@@ -1,5 +1,5 @@
 // 모델 앞뒤에서 앱이 쓰는 규칙. 저장소의 HannyeongCore(RegisteredEntityReading, ShiftedDoubleConsonant, AcronymReading)를 옮겼습니다.
-import { keysFor, compose } from './hangul.js';
+import { keysFor, compose } from './hangul.js?v=20270101';
 const set = (s) => new Set(s.trim().split(/\s+/));
 const PARTICLES = set('은 는 이 가 을 를 와 과 하고 이랑 랑 에 에도 에서 에서도 에서는 에서부터 에게 한테 로 으로 로도 으로도 도 만 의 부터 까지 보다 처럼 마다 이나 나 이고 이며 이라서');
 const isLetter = (c) => /\p{L}/u.test(c), syllables = (t) => /^[가-힣]+$/.test(t);

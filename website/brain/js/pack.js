@@ -1,5 +1,5 @@
 // 계산 결과를 화면이 쓰는 작은 꾸러미로 바꿉니다. 값은 모두 모델에서 나온 것이고, 0~255로 줄였을 뿐입니다.
-import { LAYERS, WIDTH, EDGES } from './encoder.js';
+import { LAYERS, WIDTH, EDGES } from './encoder.js?v=20270101';
 export const FILTER_ROWS = 14;
 const byte = (v) => v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 
