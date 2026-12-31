@@ -9,10 +9,6 @@ if /usr/libexec/PlistBuddy -c 'Print :HannyeongDiagnosticBuild' "$TASK_APP/Conte
     echo "진단 빌드는 배포할 수 없습니다(HannyeongDiagnosticBuild): $TASK_APP" >&2
     exit 1
 fi
-if ! /usr/bin/cmp -s "$TASK_ROOT/Resources/Hannyeong/wordfreq-NOTICE" "$TASK_APP/Contents/Resources/ThirdParty/wordfreq-NOTICE"; then
-    echo "낱말 빈도표의 출처 고지가 없거나 저장소와 다릅니다(ThirdParty/wordfreq-NOTICE). 서명하기 전에 넣으세요: $TASK_APP" >&2
-    exit 1
-fi
 TASK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$TASK_APP/Contents/Info.plist")"
 [[ ! -e "$TASK_OUT" ]] || { echo "output already exists: $TASK_OUT" >&2; exit 1; }
 /usr/bin/codesign --verify --deep --strict "$TASK_APP"

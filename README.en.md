@@ -53,4 +53,3 @@ Hannyeong's code is under the [MIT license](LICENSE). The open source it include
 - [libhangul](https://github.com/libhangul/libhangul): Hangul composition, LGPL-2.1-or-later
 - [Sparkle](https://sparkle-project.org/): automatic updates, MIT
 - [KcELECTRA-small-v2022](https://huggingface.co/beomi/KcELECTRA-small-v2022): the model Hannyeong's own is based on, MIT
-- [wordfreq](https://github.com/rspeer/wordfreq): source of the word frequency table, Robyn Speer, CC BY-SA 4.0 ([sources and changes](Resources/Hannyeong/wordfreq-NOTICE))
