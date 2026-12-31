@@ -1,0 +1,5 @@
+KcELECTRA-small-v2022
+
+beomi/KcELECTRA-small-v2022 (revision d4f840c28ae2cc26b7639c7ced8ffa61169f4607), https://huggingface.co/beomi/KcELECTRA-small-v2022
+License as declared on the model card: MIT
+Converted for in-browser inference: the word table is stored in 8 bits and the 12 layers in 10 bits.
