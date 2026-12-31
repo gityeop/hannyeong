@@ -4,7 +4,7 @@ import { compose, jamoOf, keysFor } from './hangul.js';
 import { Sound } from './sound.js';
 
 const $ = (id) => document.getElementById(id), reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const SAMPLES = ['주말에 netflix 보면서 pizza 시켜 먹을까', '나 지금 cafe인데 latte랑 juice 중에 뭐 마실래', 'happy birthday 저녁에 cake 사 갈게', '여행 때 찍은 video 보낼게 airdrop 켜 봐', 'PR 올렸으니까 merge 전에 review 한 번만 부탁해요'];
+const SAMPLES = ['너 mbti 뭐야? 나는 infp 나왔어', 'ktx 예매했어 부산역에 두 시 도착이야', 'ppt 다 만들었으면 pdf로 보내 줘', '이번 영화는 cgv에서 볼까 ott로 볼까', 'PR 올렸어요 CI 통과하면 봐 주세요'];
 const SIZES = { weights: 19857847, tables: 1311347 };
 const touch = matchMedia('(pointer: coarse)').matches || innerWidth < 700; document.body.classList.toggle('touch', touch);
 
@@ -123,13 +123,13 @@ async function perform(i) {
   const mine = ++turn, live = ready, gone = () => turn !== mine; demo = live ? 'live' : 'recorded'; clear(); mark(i); status();
   if (live) {
     let last = ''; await wait(140);
-    for (const w of SAMPLES[i].split(' ')) { for (const key of keysFor(w)) { await wait(beat(key, last)); if (gone()) return; press(last = key); } await wait(beat(' ')); if (gone()) return; separate(' '); await wait(120 + Math.random() * 130); if (gone()) return; }
+    for (const w of SAMPLES[i].split(' ')) { const [, word, mark] = w.match(/^(.*?)([?.!,]?)$/); for (const key of keysFor(word)) { await wait(beat(key, last)); if (gone()) return; press(last = key); } if (mark) { await wait(beat(' ')); if (gone()) return; separate(mark); } await wait(beat(' ')); if (gone()) return; separate(' '); await wait(120 + Math.random() * 130); if (gone()) return; }
   } else {
     if (!saved.has(i)) saved.set(i, recorded(i)); let steps, word; try { steps = await saved.get(i); } catch (error) { saved.delete(i); console.error(error); if (!gone()) { demo = null; mark(-1); status(); } return; }
     let last = '';
     for (const s of steps) {
       await wait(beat(s.key, last)); if (gone()) return; last = s.key; const id = ++serial; scene?.press(id, s.key, s.key === ' ' ? '' : jamoOf(s.key));
-      if (s.key === ' ') { sound.space(); word = { text: s.text, sep: ' ', raw: s.raw }; words.push(word); raw = shown = ''; } else { raw = s.raw; shown = s.text; start = s.index === 0 ? null : s.starts[s.index]; sound.key(scene?.energy || 0, place(s.key)); }
+      if (s.key === ' ') { sound.space(); word = { text: s.text, sep: s.sep, raw: s.raw }; words.push(word); raw = shown = ''; } else { raw = s.raw; shown = s.text; start = s.index === 0 ? null : s.starts[s.index]; sound.key(scene?.energy || 0, place(s.key)); }
       scene?.data(id, s); draw(); wake(); if (s.key === ' ') { settle(id, word, s); await wait(120 + Math.random() * 130); }
       if (gone()) return;
     }

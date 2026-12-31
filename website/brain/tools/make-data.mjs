@@ -25,14 +25,14 @@ if (process.argv[2] === 'samples') {
   watch = false; const b = fs.readFileSync(file('scale.bin')), scale = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), list = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8').match(/const SAMPLES = \[(.*?)\];/s)[1].match(/'[^']+'/g).map((s) => s.slice(1, -1));
   for (const [i, sentence] of list.entries()) {
     const steps = [], parts = []; let before = '', at = 0;
-    for (const w of sentence.split(' ')) {
-      const raw = keysFor(w);
+    for (const part of sentence.split(' ')) {
+      const [, w, mark] = part.match(/^(.*?)([?.!,]?)$/), raw = keysFor(w), sep = mark + ' ';
       for (let n = 1; n <= raw.length + 1; n++) {
         const end = n > raw.length, r = pack(await brain.read(raw.slice(0, n), before, end), scale), bin = {};
         // 화면 밝기에만 쓰는 값이라 16칸 단위로 반올림해 크기를 줄입니다.
         for (const k of ['z', 'n', 'h', 'p']) for (let j = 0; j < r[k].length; j++) r[k][j] = Math.min(255, Math.round(r[k][j] / 16) * 16);
         for (const k of ['z', 'e', 'n', 'h', 'p']) { bin[k] = [at, r[k].length]; parts.push(Buffer.from(r[k])); at += r[k].length; }
-        delete r.ms; delete r.tokens; steps.push({ key: end ? ' ' : raw[n - 1], ...r, ...bin }); if (end) { if (r.text !== w) throw new Error(`${w} → ${r.text}`); before += r.text + ' '; }
+        delete r.ms; delete r.tokens; steps.push({ key: end ? ' ' : raw[n - 1], ...(end && { sep }), ...r, ...bin }); if (end) { if (r.text !== w) throw new Error(`${w} → ${r.text}`); before += r.text + sep; }
       }
     }
     const head = Buffer.from(JSON.stringify(steps)), size = Buffer.alloc(4); size.writeUInt32LE(head.length); const out = zlib.gzipSync(Buffer.concat([size, head, ...parts]), { level: 9 });
