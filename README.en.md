@@ -1,37 +1,55 @@
 # Hannyeong · 한녕
 
-[한국어](README.md) · [Roadmap](https://github.com/gityeop/hannyeong/issues/52) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-
-Hannyeong is a macOS input method for people who type both Korean and English on a Korean two-set keyboard. A local model decides which language you meant as you finish a word.
+A Mac input method that turns what you type into Korean or English to fit the context, with no language key to press.
 
 [![Release](https://img.shields.io/github/v/release/gityeop/hannyeong)](https://github.com/gityeop/hannyeong/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/gityeop/hannyeong/total)](https://github.com/gityeop/hannyeong/releases)
 [![License](https://img.shields.io/github/license/gityeop/hannyeong)](LICENSE)
 
+[Website](https://hannyeong.app) · [한국어](README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+Type `dkssud` on a Korean two-set keyboard and you get `안녕`. Type an English word such as `hello` and Hannyeong uses the context to turn it into English.
+
 ## Install
 
-1. On an Apple Silicon Mac running macOS 15 or later, download the arm64 **.pkg** from [Releases](https://github.com/gityeop/hannyeong/releases/latest). The installer places the app in `~/Library/Input Methods` for your account.
-2. Choose **한녕** in the menu bar input menu. Give the model a moment to load on first use.
-3. If it is missing, sign out and back in. You can also add **한녕** under Korean in System Settings → Keyboard → Text Input → Edit → +.
+You need an Apple silicon Mac with macOS 15 or later.
 
-## Try it
+1. Download the `.pkg` file from the [latest release](https://github.com/gityeop/hannyeong/releases/latest) and open it.
+2. Choose **한녕** in the input menu in the menu bar.
+3. Open **설정…** (Settings) from the input menu and, if it asks, allow **Accessibility** access.
 
-In a blank document, type `dkssud`. The composing text reads `안녕` before you press Space. English words may also appear in Hangul until you press Space or Return.
+If 한녕 is not in the input menu, log out and back in. If it is still missing, add it in System Settings → Keyboard → Text Input → Input Sources → Edit → **+** → Korean → **한녕**.
 
-Some words are ambiguous: `to go ` can produce `새 해 `. A finished word stays as it is, whatever you type next. Press Right Command to switch it. Detecting the language as you type and Right Command both require Accessibility access.
+## When a word comes out wrong
 
-| Key | Action |
+| Key | What it does |
 | --- | --- |
-| Right Command | Switch the current or just-finished word to the other layout. Hannyeong remembers a word you switch twice |
-| Right Command twice | Choose a correction to remember. Press Esc to cancel |
-| Esc while composing | Keep the current word in English |
+| Right ⌘ once | Switches the word you are typing, or just typed, between Korean and English. |
+| Right ⌘ twice, quickly | Opens the correction choices. Your choice is saved and used from then on. |
+| Select text, then Right ⌘ once | Switches the selected text between Korean and English. |
+| Esc | Turns the word you are typing back into English. |
 
-After you switch the same word twice, Hannyeong uses your choice from then on where the text before it fits. Pressing the key again to undo a switch is not remembered, and saved corrections come first. Turn this off or delete everything in **설정 → 일반 → 고친 단어 기억**, or delete single words in **설정 → 저장된 교정**.
+After you fix the same word twice with Right ⌘, Hannyeong remembers it and uses your choice where it fits the context. You can turn this off in **설정 → 일반 → 고친 단어 기억** (Settings → General → Remember fixed words).
 
-## Compatibility and privacy
+The [usage guide](docs/usage.md) (in Korean) covers differences between apps and other settings.
 
-[Version 0.4.30](https://github.com/gityeop/hannyeong/releases/tag/v0.4.30) improved typing in Keynote, Pages and Numbers. In those apps, language selection happens at word boundaries.
+## Privacy
 
-During secure input, Hannyeong switches to a system English layout. See [the password-field report and resolution](https://github.com/gityeop/hannyeong/issues/29). Language decisions and learned corrections stay on your Mac. For a word you switch with Right Command, Hannyeong saves the keys, the direction and count, the model's score and ID, and the day of last use in a file only your account can read. It never saves the text around the word, and learns nothing in password fields or at terminal password prompts. It keeps up to 500 words and deletes any unused for 180 days. The diagnostic log at `~/Library/Logs/Hannyeong/diagnostic.log` never contains typed text. Typing records are off by default, and releases have no setting to turn them on. A Mac where a development diagnostic build turned them on keeps saving words and language switches after updating to a release, only on that Mac and without password fields. Update checks and downloads use the network. You can manage them in **설정 → 정보 → 업데이트**.
+- Korean and English are told apart on your Mac, and what you type is never sent anywhere.
+- The network is used only to check for and download updates.
+- Corrections, remembered words and statistics are stored only on your Mac, in `~/Library/Application Support/Hannyeong/`.
+- The diagnostic log never contains what you typed.
 
-The project uses the [MIT license](LICENSE). [Third-party libraries](README.md#포함된-오픈소스) retain their own licenses.
+The [privacy guide](docs/privacy.md) (in Korean) lists what is stored and how to delete it.
+
+## Contact
+
+Report bugs in [Issues](https://github.com/gityeop/hannyeong/issues). Ask questions and share ideas in the [community](https://github.com/gityeop/hannyeong-community/discussions).
+
+## License
+
+Hannyeong's code is under the [MIT license](LICENSE). The open source it includes keeps its own licenses.
+
+- [libhangul](https://github.com/libhangul/libhangul): Hangul composition, LGPL-2.1-or-later
+- [Sparkle](https://sparkle-project.org/): automatic updates, MIT
+- [KcELECTRA-small-v2022](https://huggingface.co/beomi/KcELECTRA-small-v2022): the model Hannyeong's own is based on, MIT
