@@ -56,10 +56,11 @@ async function run() {
       const job = queue.shift();
       if (job.op === 'reset') { text = job.text || ''; continue; }
       if (job.op === 'erase') { text = [...text].slice(0, -1).join(''); continue; }
+      if (job.op === 'cut') { text = text.replace(job.composing ? /\S*$/ : /\S* *$/, ''); continue; } // 띄어쓰기 기준 낱말 하나
       if (job.op === 'add') { text += job.sep; continue; }
       // 계산이 밀리면 지나간 글쇠는 건너뛰고 가장 새 글쇠를 봅니다. 낱말이 끝날 때는 건너뛰지 않습니다.
-      if (job.op === 'read' && queue.some((next) => next.op === 'read' || next.op === 'commit')) { postMessage({ type: 'skipped', id: job.id }); continue; }
-      const before = text, r = await brain.read(job.raw, before, job.op === 'commit');
+      if (job.op !== 'commit' && queue.length) { postMessage({ type: 'skipped', id: job.id }); continue; }
+      const before = job.before ?? text, r = await brain.read(job.raw, before, job.op === 'commit');
       if (job.op === 'commit') text += r.text + job.sep;
       const m = pack(r, scale);
       postMessage({ type: job.op, id: job.id, before, result: m }, buffers(m));
@@ -69,5 +70,5 @@ async function run() {
 }
 onmessage = ({ data }) => {
   if (data.op === 'start') start(data).catch((error) => postMessage({ type: 'failed', message: String(error?.message || error) }));
-  else { queue.push(data); run(); }
+  else { if (data.op === 'reset') queue = []; queue.push(data); run(); }
 };

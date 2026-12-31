@@ -51,9 +51,34 @@ function separate(sep) {
 function back() {
   sound.erase(); scene?.actors.erase(); wake();
   if (raw) { raw = raw.slice(0, -1); if (!raw) start = null; else if (start !== null && start >= raw.length) start = null; shown = project(); if (raw) { const id = ++serial; scene?.press(id, raw.at(-1), jamoOf(raw.at(-1)), true); worker.postMessage({ op: 'read', id, raw }); pending.set(id, { raw }); } }
-  else if (words.length) { const w = words.at(-1); if (w.sep) w.sep = w.sep.slice(0, -1); else w.text = [...w.text].slice(0, -1).join(''); if (!w.text) words.pop(); worker.postMessage({ op: 'erase' }); }
+  else if (words.length) { const w = words.at(-1); if (w.sep) w.sep = w.sep.slice(0, -1); else { w.text = [...w.text].slice(0, -1).join(''); w.partial = true; } if (!w.text) { words.pop(); lean(); } worker.postMessage({ op: 'erase' }); }
   if (!raw && !words.length) scene?.clear(); // 다 지우면 마지막 답도 남기지 않습니다.
   draw();
+}
+// 지운 글자에 대한 늦은 답은 버립니다.
+const forget = () => { for (const [id, p] of pending) if (!words.includes(p.word)) pending.delete(id); };
+const written = (list = words) => list.map((w) => w.text + w.sep).join('');
+function wipe(line, held) { // ⌥⌫는 띄어쓰기 기준 낱말 하나, ⌘⌫는 줄 전체. held: 꾹 누르는 동안에는 소리와 움찔을 되풀이하지 않습니다.
+  if (!raw && !words.length) return;
+  if (line) clear();
+  else {
+    const composing = !!raw; let found = composing; raw = ''; shown = ''; start = null;
+    for (let w; (w = words.at(-1)); words.pop()) {
+      const keep = found ? w.sep.lastIndexOf(' ') + 1 : w.sep.trimEnd().lastIndexOf(' ') + 1;
+      if (keep) { w.sep = w.sep.slice(0, keep); break; }
+      found = true;
+    }
+    forget(); lean(); worker.postMessage({ op: 'cut', composing }); scene?.clear(); speed(null); draw(); if (words.length) recall(words.at(-1), serial);
+  }
+  if (!held) { sound.erase(); scene?.actors.erase(); } wake();
+}
+function recall(w, at) { // 모델을 남은 마지막 낱말을 읽은 모습으로 되돌립니다. 그사이 더 치거나 지우면 그만둡니다.
+  const { text, sep } = w, settling = [...pending.values()].some((p) => p.word);
+  setTimeout(() => {
+    if (failed || raw || serial !== at || words.at(-1) !== w || w.sep !== sep || w.partial) return;
+    if (settling || w.text !== text) return recall(w, at);
+    const id = ++serial; scene?.press(id, w.raw.at(-1), jamoOf(w.raw.at(-1)), true); pending.set(id, {}); worker.postMessage({ op: 'recall', id, raw: w.raw, before: written(words.slice(0, -1)) }); wake();
+  }, 120);
 }
 function clear() { words = []; raw = ''; shown = ''; start = null; recent = []; prefers = 'en'; pending.clear(); worker.postMessage({ op: 'reset' }); scene?.clear(); speed(null); draw(); wake(); }
 
@@ -61,11 +86,14 @@ function answer({ type, id, result: r }) {
   const p = pending.get(id); if (!p) return; pending.delete(id);
   scene?.data(id, r); speed(r); wake();
   if (type === 'read') { if (p.raw === raw) { start = r.index === 0 ? null : r.starts[r.index]; shown = r.text; draw(); } return; }
-  settle(id, p.word, r);
+  if (type === 'commit') settle(id, p.word, r);
+}
+function lean() { // 남아 있는 낱말만으로 최근에 친 말을 다시 셉니다.
+  recent = []; prefers = 'en';
+  for (const { language } of words) if (language) { recent = [...recent, language].slice(-4); const k = recent.filter((l) => l === 'ko').length; if (k * 2 !== recent.length) prefers = k * 2 > recent.length ? 'ko' : 'en'; }
 }
 function settle(id, word, r) {
-  const language = r.raw.length >= 3 && r.confidence >= .95 ? (r.index === 0 ? 'en' : r.index === 1 ? 'ko' : null) : null;
-  if (language) { recent = [...recent, language].slice(-4); const k = recent.filter((l) => l === 'ko').length; if (k * 2 !== recent.length) prefers = k * 2 > recent.length ? 'ko' : 'en'; }
+  word.language = r.raw.length >= 3 && r.confidence >= .95 ? (r.index === 0 ? 'en' : r.index === 1 ? 'ko' : null) : null; lean();
   const lane = r.index === 0 ? 'e' : r.index === 1 ? 'k' : 'm';
   word.text = r.text; word.pop = true; scene?.lock(id, lane); draw(); $('said').textContent = r.text;
 }
@@ -101,19 +129,24 @@ async function perform(i) {
     let last = '';
     for (const s of steps) {
       await wait(beat(s.key, last)); if (gone()) return; last = s.key; const id = ++serial; scene?.press(id, s.key, s.key === ' ' ? '' : jamoOf(s.key));
-      if (s.key === ' ') { sound.space(); word = { text: s.text, sep: ' ', raw: s.raw }; words.push(word); raw = shown = ''; } else { raw = s.raw; shown = s.text; sound.key(scene?.energy || 0, place(s.key)); }
+      if (s.key === ' ') { sound.space(); word = { text: s.text, sep: ' ', raw: s.raw }; words.push(word); raw = shown = ''; } else { raw = s.raw; shown = s.text; start = s.index === 0 ? null : s.starts[s.index]; sound.key(scene?.energy || 0, place(s.key)); }
       scene?.data(id, s); draw(); wake(); if (s.key === ' ') { settle(id, word, s); await wait(120 + Math.random() * 130); }
       if (gone()) return;
     }
   }
   mark(-1);
 }
-function takeOver(keep) { if (!demo) return; turn++; const kept = keep && demo === 'live' && ready; demo = null; mark(-1); if (!kept) clear(); status(); } // 치기 시작하면 바로 넘겨줍니다.
+function takeOver(keep) { // 치기 시작하면 바로 넘겨줍니다. keep: 지울 때는 재생하던 글을 남깁니다.
+  if (!demo) return; turn++; const played = demo === 'recorded'; demo = null; mark(-1);
+  if (!keep) clear(); else if (played) worker.postMessage({ op: 'reset', text: written() }); status();
+}
 
 /* 물리 글쇠: 한글 입력기가 켜져 있어도 자리(code)로 받습니다. */
 const MARKS = { Period: ['.', '>'], Comma: [',', '<'], Slash: ['/', '?'], Digit1: ['1', '!'], Minus: ['-', '_'], Quote: ["'", '"'], Semicolon: [';', ':'] };
 addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return; const c = e.code, onButton = e.target.closest?.('button, a');
+  const c = e.code;
+  if (c === 'Backspace' && !e.ctrlKey && e.metaKey !== e.altKey && !(e.metaKey && e.shiftKey)) { e.preventDefault(); takeOver(true); return wipe(e.metaKey, e.repeat); }
+  if (e.metaKey || e.ctrlKey || e.altKey) return; const onButton = e.target.closest?.('button, a');
   if (c === 'Tab' || (onButton && (c === 'Enter' || c === 'Space'))) return;
   let act;
   if (/^Key[A-Z]$/.test(c)) { const k = c[3], big = e.shiftKey !== e.getModifierState('CapsLock'); act = () => press(big ? k : k.toLowerCase()); }
@@ -188,5 +221,5 @@ keyboard(); draw(); status();
   addEventListener('resize', resize); reduced.addEventListener('change', () => { scene.reduced = reduced.matches; wake(); }); wake();
   document.documentElement.dataset.first = (performance.now() / 1000).toFixed(2);
   // 확인용. 화면에는 영향을 주지 않습니다.
-  window.hannyeong = { scene, sound, state: () => ({ text: words.map((w) => w.text + w.sep).join('') + (raw ? shown : ''), raw, demo, ready, pending: pending.size, fps: scene.fps, quality: scene.quality, pace: scene.pace }) };
+  window.hannyeong = { scene, sound, state: () => ({ text: written() + (raw ? shown : ''), raw, demo, ready, pending: pending.size, fps: scene.fps, quality: scene.quality, pace: scene.pace }) };
 })();
