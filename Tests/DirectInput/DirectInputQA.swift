@@ -540,6 +540,10 @@ struct DirectInputQA {
                 try await codexSourceSwitchChecks()
                 return
             }
+            if CommandLine.arguments.dropFirst().elementsEqual(["--brief-secure-input"]) {
+                try await briefSecureInputChecks()
+                return
+            }
             // Tries about 4,500 interruptions, so it runs on its own, in parts side by side.
             // Optional: the word (0 or 1), a part and the number of parts, to run parts side by side.
             if CommandLine.arguments.dropFirst().first == "--codex-jamo-loss" {
@@ -548,6 +552,7 @@ struct DirectInputQA {
             }
             if CommandLine.arguments.dropFirst().elementsEqual(["--native-editing"]) {
                 try await diagnosticRouteChecks()
+                try await briefSecureInputChecks()
                 try await webMenuChecks()
                 try await slackEmojiSearchChecks()
                 try await webTerminalChecks()
@@ -1072,6 +1077,51 @@ struct DirectInputQA {
     }
 
     /// Letters typed with and without a text field reach the diagnostic log as states, never as text.
+    /// Issue #92: brief secure input turns typing off and on again in the middle of a word. Each time the
+    /// tap, the session and the field must take the next word as before.
+    @MainActor static func briefSecureInputChecks() async throws {
+        for (host, owner) in [("com.googlecode.iterm2", nil), (TypingEngine.ClientOwner.kakaoTalk.rawValue, .kakaoTalk)]
+            as [(String, TypingEngine.ClientOwner?)] {
+            let h = Harness(nativeMode: true)
+            h.focusChecks.hostBundleID = host
+            let field = AXUIElementCreateApplication(h.pid)
+            var route = DirectFocus(pid: h.pid, field: field, window: field,
+                                    commands: DirectFocus.commands(role: kAXTextAreaRole, writable: owner != nil, host: host))
+            route.hostBundleID = host
+            // The IMK controller binds its client again at the first key after typing is back.
+            func bind() { if let owner { h.input.clientOwnedPID = h.pid; h.input.setNativeClientOwner(owner) } }
+            h.input.enableForQA()
+            // start() begins in Korean; the harness turns typing on without it.
+            h.input.configure(live: true, fixedEnglish: false)
+            h.input.updateRoute(route, known: true)
+            var expected = ""
+            for pulse in 1...6 {
+                bind()
+                h.type("dk")
+                expected += "아"
+                try require(h.text == expected, "\(host) did not compose before secure input \(pulse): \(h.text)")
+                h.input.reset()
+                if owner != nil { h.input.setNativeClientOwner(nil) }
+                try h.input.pause()
+                // The field is read again while the English layout is selected, or only after 한녕 is back.
+                if pulse.isMultiple(of: 2) { h.input.beginRouteCheck() }
+                h.type("dk")
+                expected += "dk"
+                try require(h.text == expected, "\(host) changed letters typed on the English layout: \(h.text)")
+                h.input.enableForQA()
+                h.input.beginRouteCheck()
+                h.input.updateRoute(route, known: true)
+                bind()
+                h.type("dkssud")
+                expected += "안녕"
+                try require(h.text == expected && h.errors.isEmpty, "\(host) stayed in English after secure input \(pulse): \(h.text)")
+                h.key(" ")
+                expected += " "
+            }
+        }
+        print("PASS brief secure input: iTerm2 and KakaoTalk compose the next letters each time typing is turned back on")
+    }
+
     @MainActor static func diagnosticRouteChecks() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hannyeong-diagnostic-\(getpid())")
         defer { try? FileManager.default.removeItem(at: directory) }

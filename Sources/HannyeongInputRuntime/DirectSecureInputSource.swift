@@ -23,6 +23,9 @@ final class DirectSecureInputSource: NSObject {
     private var secure = false
     private var restoreDirect = false
     private var exitCandidate: (source: String, since: TimeInterval)?
+    /// How long the source and the secure exit must stay unchanged. Login and authentication windows
+    /// release secure input for up to about 0.2 seconds before they turn it on again.
+    private static let settlingTime: TimeInterval = 0.2
     private var failed = false
 
     init(sourceID: String, entering: @escaping @MainActor () -> Void,
@@ -104,10 +107,10 @@ final class DirectSecureInputSource: NSObject {
                     // source change. Finish only after the source and secure exit are quiet.
                     let time = now()
                     guard let candidate = exitCandidate, candidate.source == source else {
-                        exitCandidate = (source, time)
+                        settle(source, since: time)
                         return
                     }
-                    guard time - candidate.since >= 0.2 else { return }
+                    guard time - candidate.since >= Self.settlingTime else { return }
                     if source == ascii { try selectSource(sourceID) }
                     let selected = currentSource()
                     guard selected == sourceID else {
@@ -115,7 +118,7 @@ final class DirectSecureInputSource: NSObject {
                             userInfo: [NSLocalizedDescriptionKey: "Input source restoration was not applied: \(selected)"])
                     }
                     if source == ascii {
-                        exitCandidate = (selected, time)
+                        settle(selected, since: time)
                         return
                     }
                     previousSource = selected
@@ -139,6 +142,15 @@ final class DirectSecureInputSource: NSObject {
             DiagnosticLog.shared.record("secure-input-source", ["state": "stopped-after-failure", "source": .system(source), "error": .error(error)])
             logger.error("Secure input source selection failed: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Checks again right when the settling time ends. The polls go on meanwhile to see secure input
+    /// that resumes, but waiting for the next one would keep the English layout up to 0.1 seconds longer.
+    private func settle(_ source: String, since time: TimeInterval) {
+        exitCandidate = (source, time)
+        guard self.timer != nil else { return }
+        let timer = Timer(timeInterval: Self.settlingTime, target: self, selector: #selector(check), userInfo: nil, repeats: false)
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private static func systemSource() -> String {

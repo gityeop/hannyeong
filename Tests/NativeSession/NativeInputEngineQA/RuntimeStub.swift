@@ -7,7 +7,9 @@ public struct DirectFailure: Error {
 
 @MainActor public final class TypingEngine {
     public enum ClientOwner { case kakaoTalk }
-    public static var currentSourceID: String { "com.yeop.inputmethod.Hannyeong" }
+    /// The selected input source; the test plays macOS.
+    public static var source = "com.yeop.inputmethod.Hannyeong"
+    public static var currentSourceID: String { source }
     public static var hasKeyboardAccess: Bool { true }
     public static var latest: TypingEngine!
     public private(set) var enabled = false

@@ -14,6 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: Tests/NativeSession/NativeInputEngineQA/run.sh
+      - run: DEVELOPER_DIR="$(xcode-select -p)" scripts/test-direct-secure-input.sh
       - run: Tests/Lifecycle/test-server-lock.sh
       - run: Tests/Lifecycle/test-diagnostic-log.sh
       - run: Tests/Lifecycle/test-release-gate.sh

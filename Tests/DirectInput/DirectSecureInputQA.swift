@@ -37,8 +37,50 @@ private func require(_ condition: @autoclosure () -> Bool, _ message: String) th
         do {
             try run(owner: "com.yeop.inputmethod.Hannyeong")
             try run(owner: "com.yeop.inputmethod.HannyeongDirectSource")
+            try restoresWithoutWaitingForPolls()
             print("PASS native and Direct shared secure input QA (mock sources; no real source changes, keys or text)") }
         catch { fputs("Direct secure input QA failed: \(error)\n", stderr); exit(1) }
+    }
+
+    /// Issue #92: every brief secure input leaves the English layout selected until the exit settles.
+    /// The 0.2-second settling time must not grow to the next 0.1-second poll.
+    @MainActor static func restoresWithoutWaitingForPolls() throws {
+        let owner = "com.yeop.inputmethod.Hannyeong", abc = "com.apple.keylayout.ABC"
+        let mode = RunLoop.Mode("DirectSecureInputQA")
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(mode.rawValue as CFString))
+        func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+        var source = owner, secure = false, releaseSeen: TimeInterval?, selected: TimeInterval?, resumed: TimeInterval?
+        let m = DirectSecureInputSource(sourceID: owner, entering: {}, restored: { resumed = now() },
+            isSecure: {
+                if !secure, source == abc, releaseSeen == nil { releaseSeen = now() }
+                return secure
+            },
+            currentSource: { source },
+            selectSource: { source = $0; if $0 == owner { selected = now() } },
+            asciiLayout: { abc })
+        m.start(); defer { m.stop() }
+        func wait(_ label: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(mode: mode, before: Date().addingTimeInterval(0.01)) }
+            try require(done(), label)
+        }
+        var toSelection: [TimeInterval] = [], toResume: [TimeInterval] = []
+        for _ in 0..<9 {
+            releaseSeen = nil; selected = nil; resumed = nil
+            secure = true
+            try wait("Brief secure input was not seen") { source == abc }
+            secure = false
+            try wait("Brief secure input did not restore the owner") { resumed != nil }
+            toSelection.append(selected! - releaseSeen!)
+            toResume.append(resumed! - releaseSeen!)
+        }
+        // The median leaves out a run that a busy test machine delayed.
+        let selection = toSelection.sorted()[4], resume = toResume.sorted()[4]
+        let measured = String(format: "owner selected after %.3f s, settled after %.3f s", selection, resume)
+        try require(toSelection.allSatisfy { $0 >= 0.2 } && zip(toResume, toSelection).allSatisfy { $0 - $1 >= 0.2 },
+                    "Secure exit did not settle for 0.2 seconds: \(measured)")
+        try require(selection < 0.25 && resume < 0.48, "Secure exit waited for the next poll: \(measured)")
+        print("PASS brief secure input: \(measured)")
     }
 
     @MainActor static func run(owner: String) throws {
