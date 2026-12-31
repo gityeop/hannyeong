@@ -1,0 +1,39 @@
+/* 안내 글: 색, 글꼴, 머리글과 바닥글은 ../styles.css를 그대로 씁니다. */
+html { scroll-padding-top: calc(var(--nav) + 24px); }
+main.guide { --col: 760px; padding-top: 56px; }
+main.guide > * + * { margin-top: 110px; }
+.guide h1 { font-size: clamp(44px, 7vw, 84px); line-height: 1.12; font-weight: 900; letter-spacing: -.07em; }
+.guide .lead { margin-top: 28px; font-size: clamp(20px, 2.4vw, 25px); line-height: 1.55; font-weight: 500; letter-spacing: -.035em; text-wrap: balance; }
+.guide .checked { margin-top: 12px; color: var(--muted); font-size: 15px; }
+main.guide > .picks { margin-top: 52px; }
+.picks { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.picks a { padding: 24px 26px 26px; border-radius: 20px; background: var(--field); }
+.picks strong { display: block; font-size: 21px; line-height: 1.4; font-weight: 900; letter-spacing: -.045em; }
+.picks span { display: block; margin-top: 4px; color: var(--muted); font-size: 16px; line-height: 1.55; text-wrap: balance; }
+.picks a:hover { background: var(--lime); color: var(--lime-ink); }
+.picks a:hover span { color: var(--lime-muted); }
+.guide h2 { font-size: clamp(30px, 4.4vw, 46px); line-height: 1.25; font-weight: 900; letter-spacing: -.06em; }
+.guide h3 { margin-top: 48px; font-size: 24px; line-height: 1.4; font-weight: 900; letter-spacing: -.045em; }
+.guide section p, .guide section ol, .guide section ul { margin: 18px 0 0; line-height: 1.8; letter-spacing: -.01em; }
+.guide h3 + p { margin-top: 10px; }
+.guide section ol, .guide section ul { padding-left: 1.5em; }
+.guide li + li { margin-top: 8px; }
+.guide li::marker { font-weight: 700; }
+.guide b { font-weight: 700; }
+.guide p a, .guide li a { font-weight: 500; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; text-decoration-color: var(--muted); }
+.guide p a:hover, .guide li a:hover { text-decoration-color: currentColor; }
+.guide kbd, .guide code { padding: 2px 8px 3px; border-radius: 6px; background: var(--field); font: 500 .88em var(--font); white-space: nowrap; }
+.guide code { font-family: var(--mono); }
+.guide .button { margin-top: 34px; }
+.guide .sources { padding-top: 34px; border-top: 2px solid var(--line); }
+.sources h2 { font-size: 24px; letter-spacing: -.045em; }
+.guide .sources ul { font-size: 16px; line-height: 1.6; }
+@media (max-width: 760px) {
+  main.guide { padding-top: 28px; }
+  main.guide > * + * { margin-top: 84px; }
+  main.guide > .picks { margin-top: 36px; }
+  .picks { grid-template-columns: 1fr; gap: 10px; }
+  .picks a { padding: 18px 20px 20px; border-radius: 16px; }
+  .picks strong { font-size: 19px; }
+  .guide h3 { margin-top: 40px; font-size: 22px; }
+}
