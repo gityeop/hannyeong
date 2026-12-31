@@ -1,0 +1,60 @@
+wordfreq 3.1.1, https://github.com/rspeer/wordfreq
+Copyright 2022 Robyn Speer
+
+This notice covers one file of this app: Contents/Resources/rule-lexicon.json, a table of English and Korean word
+frequencies. No wordfreq code is included.
+
+LICENSE
+
+The word frequency data is licensed under the Creative Commons Attribution-ShareAlike 4.0 International license
+(CC BY-SA 4.0): https://creativecommons.org/licenses/by-sa/4.0/
+rule-lexicon.json is adapted from that data and is shared under the same license. It is provided as is, without
+warranties of any kind; see section 5 of the license. Robyn Speer and the sources below do not endorse this app.
+
+CHANGES
+
+rule-lexicon.json was made from the "small" English (en) and Korean (ko) word lists of wordfreq 3.1.1:
+- English keeps only words written entirely in the letters a-z (28,001 of 28,917 entries).
+- Korean keeps only words written entirely in complete Hangul syllables (26,795 of 29,988 entries).
+- Each frequency is written on the Zipf scale: log10(frequency) + 9, rounded to 2 decimals.
+- The result is stored as JSON.
+
+SOURCES OF THE DATA
+
+wordfreq credits the following sources for its data as a whole, in all of its languages.
+
+Google Books Ngrams (http://books.google.com/ngrams) and Google Books Syntactic Ngrams
+(http://commondatastorage.googleapis.com/books/syntactic-ngrams/index.html). The terms of use of this data are:
+
+    Ngram Viewer graphs and data may be freely used for any purpose, although
+    acknowledgement of Google Books Ngram Viewer as the source, and inclusion
+    of a link to http://books.google.com/ngrams, would be appreciated.
+
+Creative Commons-licensed sources:
+- The Leeds Internet Corpus, from the University of Leeds Centre for Translation Studies
+  (http://corpus.leeds.ac.uk/list.html)
+- Wikipedia, the free encyclopedia (http://www.wikipedia.org)
+- ParaCrawl, a multilingual Web crawl (https://paracrawl.eu)
+
+OPUS OpenSubtitles 2018 (http://opus.nlpl.eu/OpenSubtitles.php), whose data originates from the OpenSubtitles project
+(http://www.opensubtitles.org/).
+
+The SUBTLEX word lists SUBTLEX-US, SUBTLEX-UK, SUBTLEX-CH, SUBTLEX-DE and SUBTLEX-NL, created by Marc Brysbaert et al.
+SUBTLEX is freely available data: http://crr.ugent.be/programs-data/subtitle-frequencies
+- Brysbaert, M. & New, B. (2009). Moving beyond Kucera and Francis: A Critical Evaluation of Current Word Frequency
+  Norms and the Introduction of a New and Improved Word Frequency Measure for American English. Behavior Research
+  Methods, 41 (4), 977-990.
+- van Heuven, W. J., Mandera, P., Keuleers, E., & Brysbaert, M. (2014). SUBTLEX-UK: A new and improved word frequency
+  database for British English. The Quarterly Journal of Experimental Psychology, 67(6), 1176-1190.
+- Cai, Q., & Brysbaert, M. (2010). SUBTLEX-CH: Chinese word and character frequencies based on film subtitles.
+  PLoS One, 5(6), e10729.
+- Brysbaert, M., Buchmeier, M., Conrad, M., Jacobs, A.M., Bölte, J., & Böhl, A. (2011). The word frequency effect: A
+  review of recent developments and implications for the choice of frequency estimates in German. Experimental
+  Psychology, 58, 412-424.
+- Keuleers, E., Brysbaert, M. & New, B. (2010). SUBTLEX-NL: A new frequency measure for Dutch words based on film
+  subtitles. Behavior Research Methods, 42(3), 643-650.
+
+Statistics about words commonly used on Twitter, collected through the streaming Twitter API. No Twitter content is
+included.
+
+The full list of sources and citations is in the wordfreq README: https://github.com/rspeer/wordfreq#readme

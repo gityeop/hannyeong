@@ -53,3 +53,4 @@ Apple silicon Mac과 macOS 15 이상이 필요합니다.
 - [libhangul](https://github.com/libhangul/libhangul): 한글 조합, LGPL-2.1-or-later
 - [Sparkle](https://sparkle-project.org/): 자동 업데이트, MIT
 - [KcELECTRA-small-v2022](https://huggingface.co/beomi/KcELECTRA-small-v2022): 판별 모델의 원본, MIT
+- [wordfreq](https://github.com/rspeer/wordfreq): 낱말 빈도표의 원자료, Robyn Speer, CC BY-SA 4.0 ([출처와 바꾼 점](Resources/Hannyeong/wordfreq-NOTICE))
