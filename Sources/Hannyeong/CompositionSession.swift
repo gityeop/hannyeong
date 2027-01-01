@@ -46,6 +46,7 @@ final class CompositionSession {
 
     private let client: any IMKTextInput
     private let inlineComposition: InlineComposition
+    private let webKitComposition: WebKitComposition
     private let corrections: CorrectionStore
     private let localClient: LocalDecisionClient?
     private let wordFrequencies: WordFrequencies?
@@ -118,6 +119,7 @@ final class CompositionSession {
          onError: ((Error) -> Void)? = nil) {
         self.client = client
         self.inlineComposition = InlineComposition(client: client)
+        self.webKitComposition = WebKitComposition(client: client)
         self.corrections = corrections ?? CorrectionStore.shared
         self.localClient = localClient
         self.wordFrequencies = wordFrequencies
@@ -169,6 +171,7 @@ final class CompositionSession {
             postHostBackspaces(count)
             return true
         }
+        finishLeftWord()
         if event.modifierFlags.intersection([.command, .control]).isEmpty == false,
            !(123...126).contains(event.keyCode) {
             commitHangul()
@@ -213,6 +216,7 @@ final class CompositionSession {
                     context = precedingText()
                 }
                 lastCommit = nil
+                if committedTextEdits, !liveDetectionEnabled { webKitComposition.begin() }
             }
             feedback = nil
             if raw.isEmpty, CompositionPreviewSettings.alternateEnabled(in: previewDefaults) {
@@ -231,6 +235,11 @@ final class CompositionSession {
 
     /// Immediate host commits preserve the Hangul composition shown to the user.
     var isComposing: Bool { !rawText.isEmpty }
+
+    /// Nothing tells the input method when a page moves the caret out of a word that is not marked.
+    private func finishLeftWord() {
+        if isComposing, webKitComposition.caretLeft { commitHangul() }
+    }
 
     func commitPending() {
         if hasPendingRewrite { cancelInlineEdit(); return }
@@ -354,6 +363,7 @@ final class CompositionSession {
     /// Keep the exact model/correction result when reversing a completed word twice.
     func toggleLanguage() {
         logDiagnostic("toggle_begin")
+        finishLeftWord()
         do {
             if !raw.isEmpty {
                 try decideQueuedWords()
@@ -415,6 +425,7 @@ final class CompositionSession {
 
     func completeForCorrection() throws {
         logDiagnostic("correction_prepare_begin")
+        finishLeftWord()
         try finishPendingForShortcut(preservePreview: false)
     }
 
@@ -515,6 +526,8 @@ final class CompositionSession {
             let text = try previewText().replacingOccurrences(of: "\n", with: "")
             if liveDetectionEnabled || inlineComposition.isActive {
                 try updateInline(text, committing: false)
+            } else if webKitComposition.isActive {
+                webKitComposition.show(text)
             } else {
                 client.setMarkedText(text,
                                      selectionRange: NSRange(location: text.utf16.count, length: 0),
@@ -590,6 +603,11 @@ final class CompositionSession {
             if nativeTerminalClient {
                 render()
                 return true
+            }
+            if text.isEmpty, webKitComposition.isActive {
+                webKitComposition.leaveDeletionToHost()
+                onPreview?(nil)
+                return false
             }
             if inlineComposition.isActive, inlineComposition.requiresReplacement(text) {
                 // Chromium also applies the original Backspace when no composition
@@ -847,6 +865,8 @@ final class CompositionSession {
     private func insertPending(_ text: String) throws {
         if inlineComposition.isActive {
             try updateInline(text, committing: true)
+        } else if webKitComposition.isActive {
+            webKitComposition.commit(text)
         } else {
             client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         }
