@@ -19,6 +19,7 @@ jobs:
       - run: Tests/Lifecycle/test-diagnostic-log.sh
       - run: Tests/Lifecycle/test-release-gate.sh
       - run: scripts/prepare-dependencies.sh
+      - run: Tests/NativeSession/test-webkit-composition.sh
       - run: scripts/test-direct-input.sh --native-editing
       - name: Lost jamo in Codex, in parts side by side
         run: |
